@@ -36,6 +36,10 @@ import {
   deleteAppUserFromCloud,
   pushAppRoleToCloud,
   deleteAppRoleFromCloud,
+  pushRateModeToCloud,
+  deleteRateModeFromCloud,
+  pushRoomModeRateToCloud,
+  deleteRoomModeRateFromCloud,
 } from '@/lib/syncActions';
 
 // --- ELECTRON STORAGE ADAPTER ---
@@ -1689,7 +1693,10 @@ export const useStore = create<StoreState>()(
           return { success: false, error: `A mode named "${trimmed}" already exists.` };
         }
         const id = `mode-${generateUUID()}`;
-        set({ rateModes: [...modes, { id, name: trimmed }] });
+        const updated = [...modes, { id, name: trimmed }];
+        set({ rateModes: updated });
+        const idx = updated.length - 1;
+        pushRateModeToCloud({ id, name: trimmed }, get().activeRateModeId === id, idx);
         return { success: true, id };
       },
 
@@ -1700,8 +1707,10 @@ export const useStore = create<StoreState>()(
         if (modes.some((m) => m.id !== id && m.name.trim().toLowerCase() === trimmed.toLowerCase())) {
           return { success: false, error: `A mode named "${trimmed}" already exists.` };
         }
-        // Existing bookings keep the mode name they were created under.
-        set({ rateModes: modes.map((m) => (m.id === id ? { ...m, name: trimmed } : m)) });
+        const updated = modes.map((m) => (m.id === id ? { ...m, name: trimmed } : m));
+        set({ rateModes: updated });
+        const idx = updated.findIndex(m => m.id === id);
+        pushRateModeToCloud({ id, name: trimmed }, get().activeRateModeId === id, idx);
         return { success: true };
       },
 
@@ -1711,26 +1720,42 @@ export const useStore = create<StoreState>()(
         if (state.activeRateModeId === id) {
           return { success: false, error: 'This mode is active. Switch to another mode before deleting it.' };
         }
+        const removedRates = (state.roomModeRates || {})[id] || {};
         const { [id]: _removed, ...remainingRates } = state.roomModeRates || {};
-        // Booking snapshots are untouched: they hold their own rates and mode name.
         set({
           rateModes: (state.rateModes || DEFAULT_RATE_MODES).filter((m) => m.id !== id),
           roomModeRates: remainingRates,
         });
+        for (const roomNo of Object.keys(removedRates)) deleteRoomModeRateFromCloud(id, roomNo);
+        deleteRateModeFromCloud(id);
         return { success: true };
       },
 
-      setActiveRateMode: (id) => set((state) => {
-        const exists = (state.rateModes || DEFAULT_RATE_MODES).some((m) => m.id === id);
-        return exists ? { activeRateModeId: id } : state;
-      }),
+      setActiveRateMode: (id) => {
+        const state = get();
+        const modes = state.rateModes || DEFAULT_RATE_MODES;
+        if (!modes.some((m) => m.id === id)) return;
+        const oldId = state.activeRateModeId;
+        set({ activeRateModeId: id });
+        if (oldId && oldId !== id) {
+          const oldMode = modes.find(m => m.id === oldId);
+          if (oldMode) pushRateModeToCloud(oldMode, false, modes.indexOf(oldMode));
+        }
+        const newMode = modes.find(m => m.id === id);
+        if (newMode) pushRateModeToCloud(newMode, true, modes.indexOf(newMode));
+      },
 
       setRoomModeRates: (modeId, rates) => set((state) => {
-        if (modeId === NORMAL_RATE_MODE_ID) return state; // Normal rates are Room.rent (use updateRoom)
+        if (modeId === NORMAL_RATE_MODE_ID) return state;
         const next = { ...((state.roomModeRates || {})[modeId] || {}) };
         for (const [roomNo, rate] of Object.entries(rates)) {
-          if (rate === null || !Number.isFinite(rate) || rate <= 0) delete next[roomNo];
-          else next[roomNo] = rate;
+          if (rate === null || !Number.isFinite(rate) || rate <= 0) {
+            delete next[roomNo];
+            deleteRoomModeRateFromCloud(modeId, roomNo);
+          } else {
+            next[roomNo] = rate;
+            pushRoomModeRateToCloud(modeId, roomNo, rate);
+          }
         }
         return { roomModeRates: { ...(state.roomModeRates || {}), [modeId]: next } };
       }),

@@ -73,6 +73,8 @@ export async function pushBookingToCloud(booking: Booking) {
       room_nos: booking.roomNos,
       room_rates: snap?.rates || null,
       rate_mode: snap?.modeId || null,
+      rate_mode_name: snap?.modeName || null,
+      created_by: 'desktop',
       advance_total: booking.advance || 0,
       advance_payments: booking.advancePayments || [],
       pay_mode: booking.payMode || 'Cash',
@@ -135,6 +137,8 @@ export async function pushHistoryToCloud(record: HistoryRecord) {
       room_nos: record.roomNos,
       room_rates: snap?.rates || null,
       rate_mode: snap?.modeId || null,
+      rate_mode_name: snap?.modeName || null,
+      created_by: 'desktop',
       advance_total: record.advance || 0,
       advance_payments: record.advancePayments || [],
       pay_mode: record.payMode || 'Cash',
@@ -309,6 +313,57 @@ export async function deleteBedTypeFromCloud(name: string) {
     enqueueSync('room_bed_types', name, 'DELETE');
   } catch (err) {
     console.error('[SyncActions] deleteBedTypeFromCloud error:', err);
+  }
+}
+
+// ============================================================
+// RATE MODES
+// ============================================================
+
+export async function pushRateModeToCloud(mode: import('@/types').RateMode, isActive: boolean, sortOrder: number) {
+  try {
+    enqueueSync('rate_modes', mode.id, 'UPSERT', {
+      id: mode.id,
+      name: mode.name,
+      is_active: isActive,
+      sort_order: sortOrder,
+      updated_at: new Date().toISOString(),
+      source: 'desktop',
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushRateModeToCloud error:', err);
+  }
+}
+
+export async function deleteRateModeFromCloud(id: string) {
+  try {
+    enqueueSync('rate_modes', id, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteRateModeFromCloud error:', err);
+  }
+}
+
+export async function pushRoomModeRateToCloud(modeId: string, roomNo: string, rate: number) {
+  try {
+    const id = `${modeId}:${roomNo}`;
+    enqueueSync('room_mode_rates', id, 'UPSERT', {
+      id,
+      mode_id: modeId,
+      room_no: roomNo,
+      rate,
+      updated_at: new Date().toISOString(),
+      source: 'desktop',
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushRoomModeRateToCloud error:', err);
+  }
+}
+
+export async function deleteRoomModeRateFromCloud(modeId: string, roomNo: string) {
+  try {
+    enqueueSync('room_mode_rates', `${modeId}:${roomNo}`, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteRoomModeRateFromCloud error:', err);
   }
 }
 
