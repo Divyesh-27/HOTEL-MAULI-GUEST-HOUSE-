@@ -10,8 +10,8 @@
 --
 -- ACCESS: TEMPORARY. Until desktop and mobile sign in as a staff user, anon
 -- and authenticated get full access through the "TEMP sync access" policies.
--- 20261113000000_staff_only_access.sql later revokes anon completely and
--- restricts signed-in access to staff, without needing to drop these.
+-- 20261116000000_staff_only_access.sql later revokes anon completely and
+-- restricts signed-in access to staff, dropping these policies.
 --
 -- Run AFTER 20260918000000_create_room_holds.sql. Safe to re-run.
 -- ============================================================
