@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -982,6 +982,59 @@ function registerIpcHandlers() {
     return true;
   });
 
+  // --- Secure store (OS-encrypted via safeStorage; cloud session lives here) ---
+  const SECURE_PATH = path.join(DATA_DIR, 'secure.json');
+  const readSecure = () => {
+    try {
+      return fs.existsSync(SECURE_PATH) ? JSON.parse(fs.readFileSync(SECURE_PATH, 'utf8')) : {};
+    } catch (err) {
+      log.warn('[Secure] Unreadable secure.json, starting empty:', err?.message || err);
+      return {};
+    }
+  };
+  const writeSecure = (obj) => {
+    const tmp = `${SECURE_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
+    fs.renameSync(tmp, SECURE_PATH);
+  };
+  const secureAvailable = () => {
+    try { return safeStorage.isEncryptionAvailable(); } catch { return false; }
+  };
+  ipcMain.handle('secure:available', () => secureAvailable());
+  ipcMain.handle('secure:get', (_e, key) => {
+    if (!secureAvailable()) return null;
+    const enc = readSecure()[key];
+    if (!enc) return null;
+    try {
+      return safeStorage.decryptString(Buffer.from(enc, 'base64'));
+    } catch (err) {
+      log.warn(`[Secure] Could not decrypt "${key}":`, err?.message || err);
+      return null;
+    }
+  });
+  ipcMain.handle('secure:set', (_e, key, value) => {
+    if (!secureAvailable()) return false;
+    try {
+      const all = readSecure();
+      all[key] = safeStorage.encryptString(String(value)).toString('base64');
+      writeSecure(all);
+      return true;
+    } catch (err) {
+      log.error(`[Secure] Could not save "${key}":`, err?.message || err);
+      return false;
+    }
+  });
+  ipcMain.handle('secure:delete', (_e, key) => {
+    try {
+      const all = readSecure();
+      delete all[key];
+      writeSecure(all);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   // --- Local Encrypted Vault (AES-256-GCM) ---
   ipcMain.handle('vault:status', () => vault.getStatus());
   ipcMain.handle('vault:setup', (_e, { password }) => vault.setupVault(password));
@@ -999,7 +1052,10 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
-    title: `HOTEL MAULI GUEST HOUSE v${app.getVersion()}`,
+    // Below this the stat cards and room grids start to squeeze.
+    minWidth: 1024,
+    minHeight: 680,
+    title:`HOTEL MAULI GUEST HOUSE v${app.getVersion()}`,
     icon: path.join(__dirname, '../build/icon.ico'),
     autoHideMenuBar: true,
     show: false,
@@ -1015,6 +1071,9 @@ function createWindow() {
   mainWindow = win;
 
   win.once('ready-to-show', () => {
+    // Fill the screen (e.g. 1536x864 effective on a 1080p monitor at 125%)
+    // instead of a fixed 1200x800 box. Restoring still goes back to 1200x800.
+    win.maximize();
     win.show();
   });
 

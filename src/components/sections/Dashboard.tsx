@@ -216,14 +216,14 @@ const Dashboard = () => {
                         )}
 
                         <p className="font-bold text-lg text-foreground">{room.roomNo}</p>
-                        <p className="text-[10px] text-muted-foreground truncate w-full">
+                        <p className="text-xs text-muted-foreground truncate w-full">
                           {booking ? booking.guestName : status === 'maintenance' ? 'Maintenance' : status === 'cleaning' ? 'Cleaning Required' : 'Available'}
                         </p>
-                        <p className="text-[10px] text-muted mt-1">
+                        <p className="text-xs text-muted mt-1">
                           {room.bedType} · ₹{getRoomRateForMode(room, activeRateMode.id, roomModeRates)}
                         </p>
                         {booking?.isReservation && (
-                          <span className="text-[9px] bg-status-reserved text-white px-1 rounded mt-1">RESERVED</span>
+                          <span className="text-[11px] bg-status-reserved text-white px-1 rounded mt-1">RESERVED</span>
                         )}
                       </div>
                     );

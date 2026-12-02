@@ -456,12 +456,12 @@ const Admin = () => {
                     </div>
                     <p className="font-bold">{room.roomNo}</p>
                     <p className="text-xs text-muted-foreground">{room.category} | ₹{room.rent}</p>
-                    <p className="text-[10px] text-muted">{room.bedType}</p>
+                    <p className="text-xs text-muted">{room.bedType}</p>
                     <div className="mt-2">
                       <button
                         onClick={() => toggleMaintenance(room.roomNo)}
                         className={cn(
-                          'text-[10px] px-2 py-1 rounded border w-full transition-colors',
+                          'text-xs px-2 py-1 rounded border w-full transition-colors',
                           status === 'maintenance'
                             ? 'bg-status-maintenance text-white'
                             : 'bg-secondary'
@@ -633,7 +633,7 @@ const Admin = () => {
                 />
               </div>
               <div className="p-3 bg-secondary/40 rounded border border-border text-xs font-mono">
-                <span className="text-muted text-[10px] uppercase block mb-1">Receipt Header Display Preview:</span>
+                <span className="text-muted text-xs uppercase block mb-1">Receipt Header Display Preview:</span>
                 <strong>J.R. Jaiswal</strong><br />
                 <strong>GSTIN: {settingsForm.gst_number || "XXXXXXXXXXXXXXX"}</strong>
               </div>
@@ -675,7 +675,7 @@ const Admin = () => {
                 </div>
                 <div className="grid grid-cols-3 gap-2 pt-2">
                   <div>
-                    <label className="text-[10px] text-muted block font-semibold">GST Rate%</label>
+                    <label className="text-xs text-muted block font-semibold">GST Rate%</label>
                     <NumberInput
                       step="any"
                       value={settingsForm.slab1_gst}
@@ -684,7 +684,7 @@ const Admin = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-muted block">CGST%</label>
+                    <label className="text-xs text-muted block">CGST%</label>
                     <NumberInput
                       step="any"
                       value={settingsForm.slab1_cgst}
@@ -693,7 +693,7 @@ const Admin = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-muted block">SGST%</label>
+                    <label className="text-xs text-muted block">SGST%</label>
                     <NumberInput
                       step="any"
                       value={settingsForm.slab1_sgst}
@@ -732,7 +732,7 @@ const Admin = () => {
                 </div>
                 <div className="grid grid-cols-3 gap-2 pt-2">
                   <div>
-                    <label className="text-[10px] text-muted block font-semibold">GST Rate%</label>
+                    <label className="text-xs text-muted block font-semibold">GST Rate%</label>
                     <NumberInput
                       step="any"
                       value={settingsForm.slab2_gst}
@@ -741,7 +741,7 @@ const Admin = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-muted block">CGST%</label>
+                    <label className="text-xs text-muted block">CGST%</label>
                     <NumberInput
                       step="any"
                       value={settingsForm.slab2_cgst}
@@ -750,7 +750,7 @@ const Admin = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-muted block">SGST%</label>
+                    <label className="text-xs text-muted block">SGST%</label>
                     <NumberInput
                       step="any"
                       value={settingsForm.slab2_sgst}
@@ -781,7 +781,7 @@ const Admin = () => {
                 </div>
                 <div className="grid grid-cols-3 gap-2 pt-2">
                   <div>
-                    <label className="text-[10px] text-muted block font-semibold">GST Rate%</label>
+                    <label className="text-xs text-muted block font-semibold">GST Rate%</label>
                     <NumberInput
                       step="any"
                       value={settingsForm.slab3_gst}
@@ -790,7 +790,7 @@ const Admin = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-muted block">CGST%</label>
+                    <label className="text-xs text-muted block">CGST%</label>
                     <NumberInput
                       step="any"
                       value={settingsForm.slab3_cgst}
@@ -799,7 +799,7 @@ const Admin = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-muted block">SGST%</label>
+                    <label className="text-xs text-muted block">SGST%</label>
                     <NumberInput
                       step="any"
                       value={settingsForm.slab3_sgst}

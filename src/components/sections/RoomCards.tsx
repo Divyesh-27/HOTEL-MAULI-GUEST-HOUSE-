@@ -403,16 +403,16 @@ const RoomCards = () => {
                     >
                       <span className={cn('absolute top-2 right-2 w-2 h-2 rounded-full', STATUS_TOKEN[s.state])} />
                       <p className="font-bold text-lg text-foreground">{room.roomNo}</p>
-                      <p className="text-[10px] text-muted-foreground">{room.bedType}</p>
+                      <p className="text-xs text-muted-foreground">{room.bedType}</p>
                       {booked && s.booking && (
                         <>
                           <p className="text-[11px] font-semibold text-foreground truncate w-full mt-1">{s.booking.guestName}</p>
                           {s.dayIndex !== undefined && s.nights !== undefined && (
-                            <p className="text-[10px] text-muted-foreground">Day {s.dayIndex} of {s.nights}</p>
+                            <p className="text-xs text-muted-foreground">Day {s.dayIndex} of {s.nights}</p>
                           )}
                         </>
                       )}
-                      <span className={cn('text-[9px] text-white px-1.5 rounded mt-1 font-bold uppercase', STATUS_TOKEN[s.state])}>
+                      <span className={cn('text-[11px] text-white px-1.5 rounded mt-1 font-bold uppercase', STATUS_TOKEN[s.state])}>
                         {STATUS_LABEL[s.state]}{s.cleaning ? ' · Cleaning' : ''}
                       </span>
                     </button>

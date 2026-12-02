@@ -873,7 +873,7 @@ const Registration = () => {
                     )}
                   >
                     {held && (
-                      <div className="absolute top-1 right-1 text-[10px] text-destructive flex items-center gap-0.5 font-bold" title="Booking in progress on another device">
+                      <div className="absolute top-1 right-1 text-xs text-destructive flex items-center gap-0.5 font-bold" title="Booking in progress on another device">
                         🔒 Held
                       </div>
                     )}
@@ -884,7 +884,7 @@ const Registration = () => {
                       className="hidden"
                     />
                     <span className="font-bold text-sm">{room.roomNo}</span>
-                    <span className="text-[10px] text-muted-foreground">₹{rateOf(room.roomNo)}</span>
+                    <span className="text-xs text-muted-foreground">₹{rateOf(room.roomNo)}</span>
                   </div>
                 )})}
               </div>
@@ -995,7 +995,7 @@ const Registration = () => {
                       });
                     }
                   }}
-                  className="text-[10px] bg-red-100 hover:bg-red-200 text-destructive font-bold px-1.5 py-0.5 rounded border border-red-300 transition-colors"
+                  className="text-xs bg-red-100 hover:bg-red-200 text-destructive font-bold px-1.5 py-0.5 rounded border border-red-300 transition-colors"
                 >
                   ⚡ Convert AC to Non-AC
                 </button>
@@ -1106,7 +1106,7 @@ const Registration = () => {
                   canvasProps={{ className: 'w-full h-full' }}
                   onEnd={() => setFormData(prev => ({ ...prev, digitalSignature: sigPadRef.current.toDataURL() }))}
                 />
-                <div className="absolute bottom-1 right-2 text-[10px] text-gray-400 pointer-events-none">Sign Here</div>
+                <div className="absolute bottom-1 right-2 text-xs text-gray-400 pointer-events-none">Sign Here</div>
               </div>
             </div>
             

@@ -60,8 +60,8 @@ const Header = () => {
           >
             {isSyncing ? <CloudUpload className="h-5 w-5" /> : (!isConnected || syncError) ? <CloudOff className="h-5 w-5" /> : <Cloud className="h-5 w-5" />}
           </button>
-          {lastSynced && !syncError && <span className="text-[9px] text-muted-foreground mt-0.5">Synced {lastSynced.getHours()}:{lastSynced.getMinutes().toString().padStart(2, '0')}</span>}
-          {!isConnected && !syncError && <span className="text-[9px] text-orange-500 mt-0.5">Offline</span>}
+          {lastSynced && !syncError && <span className="text-[11px] text-muted-foreground mt-0.5">Synced {lastSynced.getHours()}:{lastSynced.getMinutes().toString().padStart(2, '0')}</span>}
+          {!isConnected && !syncError && <span className="text-[11px] text-orange-500 mt-0.5">Offline</span>}
         </div>
 
         <ThemeToggle />

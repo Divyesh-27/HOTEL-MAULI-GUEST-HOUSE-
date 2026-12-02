@@ -164,7 +164,7 @@ export const CycleAttendanceGrid = ({
             >
               <span className="text-3xl font-bold leading-none">
                 {d}
-                {showMonth && <span className="text-[10px] font-semibold ml-1 align-top opacity-70">{MONTHS[m - 1]}</span>}
+                {showMonth && <span className="text-xs font-semibold ml-1 align-top opacity-70">{MONTHS[m - 1]}</span>}
               </span>
               <span className="text-[11px] font-semibold mt-1">
                 {status || (isDefaultPresent ? 'Present' : '')}

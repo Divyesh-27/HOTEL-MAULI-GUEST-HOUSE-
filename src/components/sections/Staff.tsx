@@ -467,7 +467,8 @@ const Staff = () => {
       {/* 1. TODAY'S STATS                                               */}
       {/* ============================================================== */}
       <div>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        {/* 5 across only when there is room (>=1280px); 3 across below, so amounts never spill out */}
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
           <div className="stat-card">
             <div className="flex justify-between items-center">
               <div>
@@ -509,12 +510,12 @@ const Staff = () => {
           </div>
 
           <div className="stat-card hover:border-primary/50">
-            <div className="flex justify-between items-center">
-              <div>
+            <div className="flex justify-between items-center gap-2">
+              <div className="min-w-0">
                 <p className="text-xs text-muted-foreground uppercase font-bold">Payable Now</p>
-                <p className="text-3xl font-bold text-foreground">₹{totalPayableNow.toLocaleString('en-IN')}</p>
+                <p className="text-3xl font-bold text-foreground whitespace-nowrap">₹{totalPayableNow.toLocaleString('en-IN')}</p>
               </div>
-              <IndianRupee className="w-8 h-8 opacity-30 text-foreground" />
+              <IndianRupee className="w-8 h-8 shrink-0 opacity-30 text-foreground" />
             </div>
           </div>
         </div>
@@ -589,13 +590,13 @@ const Staff = () => {
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-sm">{emp.name}</span>
                           {emp.status === 'inactive' && (
-                            <span className="text-[9px] font-bold px-1.5 rounded-full bg-secondary text-muted-foreground border border-border">Inactive</span>
+                            <span className="text-[11px] font-bold px-1.5 rounded-full bg-secondary text-muted-foreground border border-border">Inactive</span>
                           )}
                           {(owedByEmployee.get(emp.id) || 0) > 0 && (
-                            <span className="text-[9px] font-bold px-1.5 rounded-full bg-destructive/15 text-destructive border border-destructive/30">Owes {formatRs(owedByEmployee.get(emp.id) || 0)}</span>
+                            <span className="text-[11px] font-bold px-1.5 rounded-full bg-destructive/15 text-destructive border border-destructive/30">Owes {formatRs(owedByEmployee.get(emp.id) || 0)}</span>
                           )}
                           {hasDue && (
-                            <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full ${
+                            <span className={`text-[11px] font-bold px-1.5 py-0.2 rounded-full ${
                               isSelected ? 'bg-amber-400 text-black' : 'bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30'
                             }`}>
                               Due
@@ -626,7 +627,7 @@ const Staff = () => {
                 </div>
                 <div>
                   <h4 className="font-bold text-xs text-foreground">Aadhaar Vault</h4>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {vaultStatus.unlocked ? 'Unlocked (AES-256-GCM)' : (vaultStatus.initialized ? 'Locked' : 'Not setup')}
                   </p>
                 </div>
@@ -807,36 +808,36 @@ const Staff = () => {
 
                       {/* Status Badges */}
                       {selectedCycle.status === 'Paid' && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-[10px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
                           <Check className="w-3 h-3" />
                           <span>Paid ({selectedCycle.payment?.slipNumber || 'PAID'})</span>
                         </span>
                       )}
                       {selectedCycle.status === 'Due' && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
+                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           <span>Due for Payout</span>
                         </span>
                       )}
                       {selectedCycle.isTransition && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30" title="First cycle after a joining-date change: paid by days">
+                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30" title="First cycle after a joining-date change: paid by days">
                           Transition cycle (joining date changed)
                         </span>
                       )}
                       {selectedCycle.status === 'Running' && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-[10px] bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30">
+                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30">
                           Running
                         </span>
                       )}
                       {selectedCycle.status === 'Reversed' && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-[10px] bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30">
+                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30">
                           Reversed
                         </span>
                       )}
 
                       {/* PRD Section 6: Badge if attendance changed after payout */}
                       {selectedCycle.hasAttendanceChangedAfter && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-[10px] bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 flex items-center gap-1">
+                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" />
                           <span>Changed after payout</span>
                         </span>
@@ -1346,15 +1347,15 @@ const CyclePayoutModal = ({
 
             <div className="grid grid-cols-3 gap-1 text-center py-2 border-y border-border/60">
               <div>
-                <p className="text-muted-foreground text-[10px]">Present</p>
+                <p className="text-muted-foreground text-xs">Present</p>
                 <p className="font-bold text-emerald-600">{cycleAttendance.presentDays}</p>
               </div>
               <div>
-                <p className="text-muted-foreground text-[10px]">Absent</p>
+                <p className="text-muted-foreground text-xs">Absent</p>
                 <p className="font-bold text-destructive">{cycleAttendance.absentDays}</p>
               </div>
               <div>
-                <p className="text-muted-foreground text-[10px]">Half Day</p>
+                <p className="text-muted-foreground text-xs">Half Day</p>
                 <p className="font-bold text-amber-600">{cycleAttendance.halfDays}</p>
               </div>
             </div>
@@ -1427,7 +1428,7 @@ const CyclePayoutModal = ({
                 <span className="font-bold text-destructive">-{formatRs(totalBorrowSelected)}</span>
               </div>
               {requestedBorrow > totalBorrowSelected && (
-                <p className="text-[10px] text-muted-foreground">Recovery is limited to what is left after advances and debt ({formatRs(totalBorrowSelected)}).</p>
+                <p className="text-xs text-muted-foreground">Recovery is limited to what is left after advances and debt ({formatRs(totalBorrowSelected)}).</p>
               )}
 
               <div className="space-y-1.5 max-h-36 overflow-y-auto pt-1">
@@ -2350,7 +2351,7 @@ const SalarySlipModal = ({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-bold text-base text-foreground">Salary Slip: {employee.name}</h3>
-                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${
                   slipData.isReversed
                     ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
                     : (slipData.isPaid 

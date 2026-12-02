@@ -4,41 +4,8 @@ import { KeyRound, User, ShieldCheck, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase, isSupabaseAvailable } from '@/lib/supabaseBridge';
 import { hashPassword, verifyPassword } from '@/utils/crypto';
-
-interface MasterCredential {
-  username: string;
-  hash: string;
-  createdAt: string;
-}
-
-const MASTER_CRED_KEY = 'master_auth_credential';
-
-async function getStoredMasterCred(): Promise<MasterCredential | null> {
-  try {
-    if ((window as any).electronAPI?.get) {
-      return await (window as any).electronAPI.get(MASTER_CRED_KEY);
-    }
-    const raw = localStorage.getItem(MASTER_CRED_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch (err) {
-    console.error('[Login] Error fetching master credential:', err);
-    return null;
-  }
-}
-
-async function saveStoredMasterCred(cred: MasterCredential): Promise<boolean> {
-  try {
-    if ((window as any).electronAPI?.set) {
-      await (window as any).electronAPI.set(MASTER_CRED_KEY, cred);
-      return true;
-    }
-    localStorage.setItem(MASTER_CRED_KEY, JSON.stringify(cred));
-    return true;
-  } catch (err) {
-    console.error('[Login] Error saving master credential:', err);
-    return false;
-  }
-}
+import { MasterCredential, getStoredMasterCred, saveStoredMasterCred } from '@/lib/masterCredential';
+import ForgotPasswordDialog from '@/components/auth/ForgotPasswordDialog';
 
 const Login = () => {
   const { setAuthenticated, setCurrentUser, appUsers, updateAppUser } = useStore();
@@ -50,6 +17,7 @@ const Login = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showForgot, setShowForgot] = useState(false);
 
   // First-run master setup fields
   const [setupUsername, setSetupUsername] = useState('admin');
@@ -331,8 +299,27 @@ const Login = () => {
           >
             {isSubmitting ? 'Verifying...' : 'Login to System'}
           </button>
+
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setShowForgot(true)}
+              className="text-sm text-primary hover:underline focus:outline-none focus:underline"
+            >
+              Forgot password?
+            </button>
+          </div>
         </form>
       </div>
+
+      <ForgotPasswordDialog
+        open={showForgot}
+        onOpenChange={setShowForgot}
+        onReset={(resetUsername) => {
+          setUsername(resetUsername);
+          setPassword('');
+        }}
+      />
     </div>
   );
 };

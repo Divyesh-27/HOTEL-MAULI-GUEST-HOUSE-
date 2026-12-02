@@ -33,6 +33,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pdfOpen: (filename) => ipcRenderer.invoke('pdf:open', filename),
   printPreview: (htmlContent) => ipcRenderer.invoke('print:preview', htmlContent),
 
+  // --- Secure store (safeStorage) ---
+  secureAvailable: () => ipcRenderer.invoke('secure:available'),
+  secureGet: (key) => ipcRenderer.invoke('secure:get', key),
+  secureSet: (key, value) => ipcRenderer.invoke('secure:set', key, value),
+  secureDelete: (key) => ipcRenderer.invoke('secure:delete', key),
+
   // --- Local Encrypted Vault ---
   vaultStatus: () => ipcRenderer.invoke('vault:status'),
   vaultSetup: (password) => ipcRenderer.invoke('vault:setup', { password }),

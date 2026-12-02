@@ -95,13 +95,13 @@ const Calendar = () => {
         {/* Indicators */}
         <div className="flex flex-col gap-1.5 flex-1">
           {occupiedCount > 0 && (
-            <div className="flex justify-between items-center bg-status-occupied/10 border border-status-occupied/20 text-status-occupied rounded px-1.5 py-0.5 text-[10px] font-bold">
+            <div className="flex justify-between items-center bg-status-occupied/10 border border-status-occupied/20 text-status-occupied rounded px-1.5 py-0.5 text-xs font-bold">
               <span>Occupied</span>
               <span>{occupiedCount}</span>
             </div>
           )}
           {reservedCount > 0 && (
-            <div className="flex justify-between items-center bg-status-reserved/10 border border-status-reserved/20 text-status-reserved rounded px-1.5 py-0.5 text-[10px] font-bold">
+            <div className="flex justify-between items-center bg-status-reserved/10 border border-status-reserved/20 text-status-reserved rounded px-1.5 py-0.5 text-xs font-bold">
               <span>Reserved</span>
               <span>{reservedCount}</span>
             </div>

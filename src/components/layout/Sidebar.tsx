@@ -68,8 +68,8 @@ const Sidebar = () => {
       {/* Header */}
       <div className="h-24 flex flex-col items-center justify-center border-b border-sidebar-accent bg-sidebar-accent p-2 text-center">
         <h1 className="font-bold text-lg tracking-wide uppercase">Hotel Mauli Guest House</h1>
-        <p className="text-[10px] text-muted">J.R. Jaiswal (Proprietor)</p>
-        <p className="text-[9px] text-muted/60 mt-0.5">v{APP_VERSION}</p>
+        <p className="text-xs text-muted">J.R. Jaiswal (Proprietor)</p>
+        <p className="text-[11px] text-muted/60 mt-0.5">v{APP_VERSION}</p>
       </div>
 
       {/* Navigation */}

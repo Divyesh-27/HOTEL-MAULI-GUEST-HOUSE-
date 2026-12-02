@@ -5,22 +5,49 @@
  * Supabase is ONLY a temporary synchronization bridge between Desktop and Android.
  * Supabase is NEVER the master database. SQLite is ALWAYS the permanent source of truth.
  */
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createClient, Session, SupabaseClient } from '@supabase/supabase-js';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+// Publishable (anon) key only. Never a secret / service_role key.
+const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 
 let supabase: SupabaseClient | null = null;
 
-if (SUPABASE_URL && SUPABASE_ANON_KEY && SUPABASE_URL !== 'https://your-project-url.supabase.co') {
+const electronAPI = () => (typeof window !== 'undefined' ? (window as any).electronAPI : undefined);
+
+// The signed-in session is kept in the OS-encrypted secure store (Electron
+// safeStorage). Outside Electron (vite dev in a browser) it stays in memory.
+const memoryStore = new Map<string, string>();
+const secureSessionStorage = {
+  getItem: async (key: string): Promise<string | null> => {
+    const api = electronAPI();
+    if (api?.secureGet) return (await api.secureGet(key)) ?? null;
+    return memoryStore.get(key) ?? null;
+  },
+  setItem: async (key: string, value: string): Promise<void> => {
+    const api = electronAPI();
+    if (api?.secureSet) { await api.secureSet(key, value); return; }
+    memoryStore.set(key, value);
+  },
+  removeItem: async (key: string): Promise<void> => {
+    const api = electronAPI();
+    if (api?.secureDelete) { await api.secureDelete(key); return; }
+    memoryStore.delete(key);
+  },
+};
+
+if (SUPABASE_URL && SUPABASE_KEY && SUPABASE_URL !== 'https://your-project-url.supabase.co') {
   try {
-    supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
       realtime: {
         params: { eventsPerSecond: 2 },
       },
       auth: {
         persistSession: true,
         autoRefreshToken: true,
+        detectSessionInUrl: false,
+        storage: secureSessionStorage,
+        storageKey: 'hotel-mauli-cloud-session',
       },
     });
     console.log('[Supabase] Client initialized.');
@@ -37,6 +64,21 @@ if (SUPABASE_URL && SUPABASE_ANON_KEY && SUPABASE_URL !== 'https://your-project-
  */
 export function isSupabaseAvailable(): boolean {
   return supabase !== null;
+}
+
+/** The signed-in Supabase session, or null. Sync and realtime never run without one. */
+export async function getCloudSession(): Promise<Session | null> {
+  if (!supabase) return null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function hasCloudSession(): Promise<boolean> {
+  return (await getCloudSession()) !== null;
 }
 
 /**
