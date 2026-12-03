@@ -1055,7 +1055,7 @@ function createWindow() {
     // Below this the stat cards and room grids start to squeeze.
     minWidth: 1024,
     minHeight: 680,
-    title:`HOTEL MAULI GUEST HOUSE v${app.getVersion()}`,
+    title: 'HOTEL MAULI GUEST HOUSE',
     icon: path.join(__dirname, '../build/icon.ico'),
     autoHideMenuBar: true,
     show: false,
@@ -1070,8 +1070,7 @@ function createWindow() {
   // Store reference for auto-updater IPC
   mainWindow = win;
 
-  // Keep "HOTEL MAULI GUEST HOUSE v<real version>" in the title bar; the page's
-  // <title> used to override it with a stale version number.
+  // Keep the fixed title; old builds' page <title> carried a stale version number.
   win.on('page-title-updated', (e) => e.preventDefault());
 
   win.once('ready-to-show', () => {
