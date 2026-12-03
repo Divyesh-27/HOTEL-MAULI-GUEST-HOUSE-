@@ -55,7 +55,7 @@ const ImageCapture: React.FC<ImageCaptureProps> = ({ label, imageSrc, onCapture,
             </button>
           </div>
         ) : (
-          <div className="w-32 h-20 border-2 border-dashed rounded-md flex items-center justify-center text-gray-400 bg-gray-50 text-xs">
+          <div className="w-32 h-20 border-2 border-dashed rounded-md flex items-center justify-center text-gray-400 bg-gray-50 dark:bg-secondary dark:text-muted-foreground text-xs">
             No Image
           </div>
         )}
@@ -68,7 +68,7 @@ const ImageCapture: React.FC<ImageCaptureProps> = ({ label, imageSrc, onCapture,
                 <Camera className="w-4 h-4 mr-2" /> Use Camera
               </button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-md bg-white p-6 rounded-lg">
+            <DialogContent className="sm:max-w-md bg-white dark:bg-card p-6 rounded-lg">
               <div className="flex flex-col items-center gap-4">
                 <h3 className="font-semibold text-lg">Capture Photo</h3>
                 <div className="relative rounded-lg overflow-hidden border shadow-sm w-full">

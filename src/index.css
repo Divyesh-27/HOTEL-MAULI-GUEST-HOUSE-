@@ -79,8 +79,9 @@
     --accent: 212 100% 61%; /* #3794ff */
     --accent-foreground: 0 0% 100%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 83%;
+    /* Bright enough for error text on #1e1e1e and still readable behind white button text. */
+    --destructive: 0 84% 62%;
+    --destructive-foreground: 0 0% 100%;
 
     --border: 200 5% 17%; /* #2a2d2e */
     --input: 200 5% 17%;
@@ -292,3 +293,8 @@
   .no-print { display: none !important; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 }
+
+/* Dark mode: --muted is a background shade there (20% grey), so text using
+   text-muted would vanish on the dark cards. Use the readable muted text tone. */
+.dark .text-muted { color: hsl(var(--muted-foreground)); }
+.dark .text-muted\/60 { color: hsl(var(--muted-foreground) / 0.6); }

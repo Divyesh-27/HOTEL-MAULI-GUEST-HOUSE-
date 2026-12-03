@@ -2,7 +2,6 @@ import { useState, FormEvent, useEffect } from 'react';
 import { Trash2, Settings as SettingsIcon, Building2, Check, AlertCircle, Save, Percent, FileText, Edit2, X, Users, Plus, Tag, Download, RefreshCw, CheckCircle, Loader2 } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 import { cn } from '@/lib/utils';
-import { pushRoomStatusToCloud, deleteRoomStatusFromCloud } from '@/lib/syncActions';
 import { InvoiceSettings, Room, AppUser, DEFAULT_AC_TO_NON_AC_DISCOUNT_RATES, AcToNonAcDiscountRate } from '@/types';
 import { hashPassword } from '@/utils/crypto';
 import { normalizeToDayStr, getCheckoutDayStr } from '@/utils/availabilityUtils';
@@ -12,6 +11,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { NumberInput } from '@/components/ui/number-input';
 import { AdminRateModesTab } from './AdminRateModesTab';
 import CloudSyncCard from '@/components/admin/CloudSyncCard';
+import AppearanceCard from '@/components/admin/AppearanceCard';
 import ResetCodeCard from '@/components/admin/ResetCodeCard';
 
 const Admin = () => {
@@ -229,7 +229,6 @@ const Admin = () => {
   const toggleMaintenance = (roomNo: string) => {
     if (roomStatus[roomNo] === 'maintenance') {
       setRoomStatus(roomNo, null);
-      deleteRoomStatusFromCloud(roomNo);
     } else {
       const todayStr = normalizeToDayStr(new Date());
       const activeBooking = bookings.find(b => {
@@ -243,7 +242,6 @@ const Admin = () => {
         return;
       }
       setRoomStatus(roomNo, 'maintenance');
-      pushRoomStatusToCloud(roomNo, 'maintenance');
     }
   };
 
@@ -558,6 +556,7 @@ const Admin = () => {
       {/* --- TAB 2: TAX & INVOICE SETTINGS --- */}
       {activeTab === 'settings' && (
         <div className="space-y-6">
+        <AppearanceCard />
         <CloudSyncCard />
         <form onSubmit={handleSaveSettings} className="space-y-6">
           
@@ -995,7 +994,7 @@ const Admin = () => {
                   checked={isDeveloperMode}
                   onChange={(e) => setDeveloperMode(e.target.checked)}
                 />
-                <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                <div className="w-11 h-6 bg-gray-200 dark:bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
               </label>
             </div>
           </div>

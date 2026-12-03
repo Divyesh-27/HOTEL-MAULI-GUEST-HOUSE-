@@ -5,16 +5,23 @@
  * bookings, room_statuses, staff, staff_logs, invoice_settings, rooms,
  * room_categories, and room_bed_types.
  * 
- * Conflict Resolution Rule:
- * Desktop ALWAYS wins. Every record has `source` and `version` / `updated_at`.
- * If an incoming mutation from Android ('mobile') conflicts or has stale data,
- * Desktop dominates, rejects the change, and re-pushes authoritative local SQLite state.
+ * Conflict rule: desktop wins. A phone change is applied unless the desktop
+ * changed the same booking later, or it touches a past bill; then the desktop
+ * copy is re-sent and the override is logged and shown, never dropped silently.
+ * Rows stamped source 'desktop' are this computer's own uploads echoing back
+ * and are ignored, so applying a change never queues it again.
  */
-import { supabase, isSupabaseAvailable } from '@/lib/supabaseBridge';
+import { supabase, isSupabaseAvailable, hasCloudSession } from '@/lib/supabaseBridge';
 import { useStore } from '@/store/useStore';
-import { enqueueSync } from '@/lib/syncEngine';
+import { logSyncConflict } from '@/lib/syncEngine';
+import {
+  pushBookingToCloud, pushHistoryToCloud, pushRoomStatusToCloud, deleteRoomStatusFromCloud,
+} from '@/lib/syncActions';
 import { Booking, HistoryRecord, Room } from '@/types';
 import { RealtimeChannel } from '@supabase/supabase-js';
+import { toast } from 'sonner';
+import { normalizeToDayStr, getCheckoutDayStr } from '@/utils/availabilityUtils';
+import { toLocalDateString, toLocalDateTimeString } from '@/utils/dateUtils';
 
 let activeChannel: RealtimeChannel | null = null;
 let onlineListenerRegistered = false;
@@ -50,114 +57,30 @@ export function subscribeToRealtime() {
       if (eventType === 'DELETE') {
         const deletedId = oldRow?.id || oldRow?.local_id;
         if (!deletedId) return;
-        // Check if desktop originated this deletion or if it's external
-        const exists = state.bookings.some(b => b.id === deletedId);
-        if (exists) {
+        // Only active bookings follow a cloud delete; past bills stay on the desktop.
+        if (state.bookings.some(b => b.id === deletedId)) {
           useStore.setState({ bookings: state.bookings.filter(b => b.id !== deletedId) });
         }
         return;
       }
-
-      if (eventType === 'INSERT' || eventType === 'UPDATE') {
-        if (!newRow || !newRow.id) return;
-
-        // Check Desktop Dominance conflict rules
-        const existingBooking = state.bookings.find(b => b.id === newRow.id);
-        const existingHistory = state.history.find(h => h.id === newRow.id);
-        const existing = existingBooking || existingHistory;
-
-        if (existing) {
-          // If local desktop record has a higher version or newer desktop timestamp and incoming is from mobile, reject & re-push master
-          if (newRow.source === 'mobile' && (existing.version || 0) > (newRow.version || 0)) {
-            console.log(`[Realtime] Desktop dominates stale mobile booking ${newRow.id}. Re-pushing master.`);
-            enqueueSync('bookings', existing.id, 'UPSERT', existing);
-            return;
-          }
-        }
-
-        const bookingObj: Booking = {
-          id: newRow.id,
-          billNo: newRow.bill_no || 0,
-          billDate: newRow.bill_date || new Date().toLocaleDateString(),
-          guestName: newRow.guest_name || newRow.guestName || 'Guest',
-          mobile: newRow.mobile || '',
-          address: newRow.address || '',
-          occupation: newRow.occupation || '',
-          age: newRow.age || '',
-          identityProofType: newRow.identity_proof_type || '',
-          persons: newRow.persons || '1',
-          otherPersons: newRow.other_persons || '',
-          coming: newRow.coming_from || newRow.coming || '',
-          going: newRow.going_to || newRow.going || '',
-          checkIn: newRow.check_in || newRow.checkIn || new Date().toISOString(),
-          days: Number(newRow.days) || 1,
-          roomNos: Array.isArray(newRow.room_nos) ? newRow.room_nos : (newRow.roomNos || []),
-          advance: Number(newRow.advance_total || newRow.advance || 0),
-          advancePayments: Array.isArray(newRow.advance_payments) ? newRow.advance_payments : (newRow.advancePayments || []),
-          payMode: newRow.pay_mode || newRow.payMode || 'Cash',
-          extras: Array.isArray(newRow.extras) ? newRow.extras : [],
-          discount: Number(newRow.discount || 0),
-          discountNote: newRow.discount_note || newRow.discountNote || '',
-          isReservation: newRow.status === 'RESERVED' || newRow.isReservation === true,
-          carNo: newRow.car_no || newRow.carNo || '',
-          carModel: newRow.car_model || newRow.carModel || '',
-          identityProof: newRow.identity_proof || '',
-          identityProofUrl: newRow.identity_proof_url || newRow.identityProofUrl || '',
-          digitalSignature: newRow.digital_signature || '',
-          digitalSignatureUrl: newRow.digital_signature_url || newRow.digitalSignatureUrl || '',
-          updated_at: newRow.updated_at || new Date().toISOString(),
-          version: newRow.version || 1,
-          source: newRow.source || 'cloud',
-        };
-
-        if (newRow.status === 'COMPLETED') {
-          const historyRecord: HistoryRecord = {
-            ...bookingObj,
-            checkoutDate: newRow.check_out || newRow.checkoutDate || new Date().toISOString(),
-            finalAmount: Number(newRow.final_amount || newRow.finalAmount || 0),
-            totalPaid: Number(newRow.total_paid || newRow.totalPaid || 0),
-          };
-          if (existingHistory) {
-            state.updateHistory(historyRecord);
-          } else {
-            state.addHistory(historyRecord);
-          }
-          if (existingBooking) {
-            useStore.setState({ bookings: state.bookings.filter(b => b.id !== newRow.id) });
-          }
-        } else {
-          if (existingBooking) {
-            state.updateBooking(bookingObj);
-          } else {
-            state.addBooking(bookingObj);
-          }
-        }
-      }
+      applyBookingRow(newRow as Record<string, any>);
     })
     // 2. Room Statuses changes
     .on('postgres_changes', { event: '*', schema: 'public', table: 'room_statuses' }, (payload) => {
       const { eventType, new: newRow, old: oldRow } = payload;
-      const state = store();
-
       if (eventType === 'DELETE') {
-        const roomNo = oldRow?.room_no;
-        if (roomNo) state.setRoomStatus(roomNo, null);
+        // Without REPLICA IDENTITY FULL only the key arrives; the key is the room number.
+        const roomNo = oldRow?.room_no || oldRow?.id;
+        if (roomNo) store().applyRemoteRoomStatus(roomNo, null);
         return;
       }
-
-      if (newRow && newRow.room_no) {
-        const status = newRow.status;
-        if (status === 'cleaning' || status === 'maintenance') {
-          state.setRoomStatus(newRow.room_no, status);
-        } else {
-          state.setRoomStatus(newRow.room_no, null);
-        }
-      }
+      applyRoomStatusRow(newRow as Record<string, any>);
     })
     // 3. Rooms changes
     .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, (payload) => {
       const { eventType, new: newRow, old: oldRow } = payload;
       const state = store();
+      if (isOwnEcho(newRow)) return;
 
       if (eventType === 'DELETE') {
         const roomNo = oldRow?.room_no;
@@ -192,6 +115,7 @@ export function subscribeToRealtime() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'staff' }, (payload) => {
       const { eventType, new: newRow, old: oldRow } = payload;
       const state = store();
+      if (isOwnEcho(newRow)) return;
 
       if (eventType === 'DELETE') {
         const name = oldRow?.name;
@@ -222,6 +146,7 @@ export function subscribeToRealtime() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'staff_logs' }, (payload) => {
       const { eventType, new: newRow } = payload;
       const state = store();
+      if (isOwnEcho(newRow)) return;
 
       if (eventType === 'INSERT' && newRow) {
         const exists = state.staffLogs.some(
@@ -245,6 +170,7 @@ export function subscribeToRealtime() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'invoice_settings' }, (payload) => {
       const { eventType, new: newRow } = payload;
       const state = store();
+      if (isOwnEcho(newRow)) return;
 
       if ((eventType === 'INSERT' || eventType === 'UPDATE') && newRow && (newRow.id === 'default-settings' || payload.new.id)) {
         state.updateInvoiceSettings({
@@ -325,8 +251,227 @@ export function subscribeToRealtime() {
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         console.log('[Realtime] Successfully subscribed to all Supabase synchronization channels.');
+        catchUpFromCloud();
       }
     });
+}
+
+// ============================================================
+// Applying cloud rows locally. Nothing here queues an upload, except when the
+// desktop overrides a phone change (desktop wins) and re-sends its own copy.
+// ============================================================
+
+/** Every desktop upload is stamped source 'desktop'; the phone stamps 'mobile'. */
+const isOwnEcho = (row: any) => row?.source === 'desktop';
+
+const present = (v: any) => v !== undefined && v !== null;
+const num = (v: any): number | undefined => (present(v) && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : undefined);
+const arr = (v: any) => (Array.isArray(v) ? v : undefined);
+const httpUrl = (v: any) => (typeof v === 'string' && /^https?:\/\//.test(v) ? v : undefined);
+const timeOf = (v: any) => {
+  const t = Date.parse(v || '');
+  return Number.isNaN(t) ? 0 : t;
+};
+
+/** Only the fields the cloud row actually has; local-only data (ID proofs, invoices) is never touched. */
+function bookingFieldsFromRow(row: Record<string, any>): Partial<HistoryRecord> {
+  const fields: Record<string, any> = {
+    billNo: num(row.bill_no),
+    billDate: row.bill_date,
+    guestName: row.guest_name,
+    mobile: row.mobile,
+    address: row.address,
+    occupation: row.occupation,
+    age: row.age,
+    identityProofType: row.identity_proof_type,
+    persons: row.persons,
+    otherPersons: row.other_persons,
+    coming: row.coming_from,
+    going: row.going_to,
+    checkIn: row.check_in,
+    days: num(row.days),
+    roomNos: arr(row.room_nos),
+    advance: num(row.advance_total),
+    advancePayments: arr(row.advance_payments),
+    payMode: row.pay_mode,
+    extras: arr(row.extras),
+    discount: num(row.discount),
+    discountNote: row.discount_note,
+    discountReason: row.discount_reason,
+    showDiscountOnInvoice: row.show_discount_on_invoice,
+    enableGstInvoice: row.enable_gst_invoice,
+    customerGstin: row.customer_gstin,
+    gst_rate: num(row.gst_rate),
+    cgst_amount: num(row.cgst_amount),
+    sgst_amount: num(row.sgst_amount),
+    total_gst: num(row.total_gst),
+    grand_total_with_gst: num(row.grand_total_with_gst),
+    carNo: row.car_no,
+    carModel: row.car_model,
+    digitalSignatureUrl: httpUrl(row.digital_signature_url),
+    checkoutDate: row.check_out,
+    finalAmount: num(row.final_amount),
+    totalPaid: num(row.total_paid),
+    updated_at: row.updated_at,
+    version: num(row.version),
+    source: row.source,
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, v]) => present(v))) as Partial<HistoryRecord>;
+}
+
+function newBookingDefaults(id: string): Booking {
+  return {
+    id,
+    billNo: 0,
+    billDate: toLocalDateString(new Date()),
+    guestName: 'Guest',
+    mobile: '',
+    address: '',
+    persons: '1',
+    age: '',
+    coming: '',
+    going: '',
+    checkIn: toLocalDateTimeString(new Date()),
+    days: 1,
+    roomNos: [],
+    advance: 0,
+    advancePayments: [],
+    payMode: 'Cash',
+    extras: [],
+    discount: 0,
+  };
+}
+
+function overrideWithDesktop(existing: Booking | HistoryRecord, isHistory: boolean, reason: string) {
+  if (isHistory) pushHistoryToCloud(existing as HistoryRecord);
+  else pushBookingToCloud(existing as Booking);
+  const label = `${existing.guestName || 'Guest'}${existing.billNo ? ` (bill ${existing.billNo})` : ''}`;
+  logSyncConflict('bookings', existing.id, `Phone change to ${label} not applied: ${reason}`);
+  toast.warning(`Phone change to ${label} was not applied: ${reason}. The desktop copy was sent back to the phone.`);
+}
+
+/** Apply a bookings row from the cloud (realtime event or catch-up). */
+export function applyBookingRow(row: Record<string, any> | undefined) {
+  if (!row?.id || isOwnEcho(row)) return;
+  const state = useStore.getState();
+  const existingBooking = state.bookings.find(b => b.id === row.id);
+  const existingHistory = state.history.find(h => h.id === row.id);
+
+  // Past bills are kept by the desktop only and are never changed from the phone.
+  if (existingHistory) {
+    const changed = row.status !== 'COMPLETED' || timeOf(row.updated_at) > timeOf(existingHistory.updated_at);
+    if (changed) overrideWithDesktop(existingHistory, true, 'past bills can only be changed on the desktop');
+    return;
+  }
+  // Desktop wins when it changed this booking after the phone did.
+  if (existingBooking && timeOf(existingBooking.updated_at) > timeOf(row.updated_at)) {
+    overrideWithDesktop(existingBooking, false, 'the desktop changed this booking more recently');
+    return;
+  }
+
+  const fields = bookingFieldsFromRow(row);
+  const base = existingBooking || newBookingDefaults(row.id);
+
+  if (row.status === 'COMPLETED') {
+    const record: HistoryRecord = {
+      ...base,
+      ...fields,
+      isReservation: false,
+      checkoutDate: fields.checkoutDate || toLocalDateTimeString(new Date()),
+      finalAmount: fields.finalAmount ?? 0,
+      totalPaid: fields.totalPaid ?? 0,
+    };
+    useStore.setState(s => ({
+      history: [record, ...s.history.filter(h => h.id !== record.id)],
+      bookings: s.bookings.filter(b => b.id !== record.id),
+    }));
+    toast.info(`Phone checked out ${record.guestName}${record.roomNos?.length ? ` (Room ${record.roomNos.join(', ')})` : ''}.`);
+    return;
+  }
+
+  const booking: Booking = {
+    ...base,
+    ...fields,
+    isReservation: present(row.status) ? row.status === 'RESERVED' : base.isReservation,
+  };
+  useStore.setState(s => ({
+    bookings: existingBooking
+      ? s.bookings.map(b => (b.id === booking.id ? booking : b))
+      : [...s.bookings, booking],
+  }));
+  if (!existingBooking) toast.info(`New booking from phone: ${booking.guestName}.`);
+}
+
+/** Apply a room_statuses row from the cloud (realtime event or catch-up). */
+export function applyRoomStatusRow(row: Record<string, any> | undefined) {
+  const roomNo = row?.room_no || row?.id;
+  if (!roomNo || isOwnEcho(row)) return;
+  const state = useStore.getState();
+  const status = row!.status === 'cleaning' || row!.status === 'maintenance' ? row!.status : null;
+
+  if (status === 'maintenance') {
+    const today = normalizeToDayStr(new Date());
+    const active = state.bookings.find(b =>
+      b.roomNos?.includes(roomNo) && today >= normalizeToDayStr(b.checkIn) && today < getCheckoutDayStr(b.checkIn, b.days || 1)
+    );
+    if (active) {
+      // Desktop wins: re-send the desktop's own status for this room.
+      const local = state.roomStatus[roomNo];
+      if (local) pushRoomStatusToCloud(roomNo, local);
+      else deleteRoomStatusFromCloud(roomNo);
+      logSyncConflict('room_statuses', roomNo, `Phone set Room ${roomNo} to maintenance while ${active.guestName} has it booked`);
+      toast.warning(`Phone tried to put Room ${roomNo} under maintenance, but ${active.guestName} has it booked. Desktop status kept.`);
+      return;
+    }
+  }
+
+  const before = state.roomStatus[roomNo] ?? null;
+  if (before === status) return;
+  state.applyRemoteRoomStatus(roomNo, status);
+  if (before === 'cleaning' && status === null) toast.info(`Room ${roomNo} marked clean from the phone.`);
+}
+
+const LAST_CATCH_UP_KEY = 'cloud_last_catch_up_at';
+const NOT_DESKTOP = 'source.is.null,source.neq.desktop';
+
+/**
+ * Phone changes made while this computer was off or offline never arrive as
+ * realtime events, so fetch them once each time the channel connects.
+ */
+let catchUpRunning = false;
+async function catchUpFromCloud() {
+  if (!supabase || catchUpRunning) return;
+  // Without a staff session row-level security returns nothing, so skip.
+  if (!(await hasCloudSession())) return;
+  catchUpRunning = true;
+  try {
+    await runCatchUp();
+  } finally {
+    catchUpRunning = false;
+  }
+}
+
+async function runCatchUp() {
+  if (!supabase) return;
+  const startedAt = new Date().toISOString();
+  const since = localStorage.getItem(LAST_CATCH_UP_KEY) || '1970-01-01T00:00:00Z';
+  try {
+    const [statuses, bookings] = await Promise.all([
+      supabase.from('room_statuses').select('*').or(NOT_DESKTOP).gt('updated_at', since),
+      supabase.from('bookings').select('*').or(NOT_DESKTOP).gt('updated_at', since).order('updated_at'),
+    ]);
+    if (statuses.error || bookings.error) {
+      console.warn('[Realtime] Catch-up failed:', statuses.error?.message || bookings.error?.message);
+      return;
+    }
+    (statuses.data || []).forEach(applyRoomStatusRow);
+    (bookings.data || []).forEach(applyBookingRow);
+    localStorage.setItem(LAST_CATCH_UP_KEY, startedAt);
+    const n = (statuses.data?.length || 0) + (bookings.data?.length || 0);
+    if (n) console.log(`[Realtime] Catch-up applied ${n} phone change(s).`);
+  } catch (err) {
+    console.warn('[Realtime] Catch-up error:', err);
+  }
 }
 
 /**

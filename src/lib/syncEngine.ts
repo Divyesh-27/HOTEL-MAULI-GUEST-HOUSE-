@@ -97,6 +97,19 @@ async function addSyncLog(log: any): Promise<void> {
   } catch (err) {}
 }
 
+/** Record a phone change that the desktop overrode, so it is never dropped silently. */
+export function logSyncConflict(module: string, recordId: string, message: string): void {
+  console.warn(`[Sync] Conflict on ${module}/${recordId}: ${message}`);
+  addSyncLog({
+    module,
+    record_id: recordId,
+    operation: 'CONFLICT',
+    result: 'Conflict',
+    retry_count: 0,
+    error_message: message,
+  });
+}
+
 export async function getQueueSize(): Promise<number> {
   if (!api()) return 0;
   try {

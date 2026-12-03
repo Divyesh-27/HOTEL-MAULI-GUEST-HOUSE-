@@ -81,7 +81,7 @@ const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({ record, onClo
 
         {/* Scrollable Content Preview — full A4 invoice visible with visible scrollbar */}
         <div
-          className="p-6 bg-gray-100 flex justify-center flex-1"
+          className="p-6 bg-gray-100 dark:bg-neutral-800 flex justify-center flex-1"
           style={{
             overflowY: 'auto',
             minHeight: 0,

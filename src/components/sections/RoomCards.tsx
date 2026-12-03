@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, CalendarDays, LogIn, Receipt } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CalendarDays, LogIn, Receipt, Sparkles } from 'lucide-react';
+import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '@/store/useStore';
 import { cn } from '@/lib/utils';
@@ -50,7 +51,10 @@ const RoomCards = () => {
   const {
     rooms, bookings, history, roomStatus, roomCardsDate, setRoomCardsDate, setSection,
     setPrefilledRegistration, convertReservationToCheckIn, updateBooking, updateHistory,
+    markCleaned, markAllCleaned,
   } = useStore(useShallow(state => ({
+    markCleaned: state.markCleaned,
+    markAllCleaned: state.markAllCleaned,
     rooms: state.rooms,
     bookings: state.bookings,
     history: state.history,
@@ -126,9 +130,28 @@ const RoomCards = () => {
     return 'reserve';
   };
 
+  const cleaningRooms = useMemo(
+    () => Object.keys(roomStatus).filter(r => roomStatus[r] === 'cleaning').sort(),
+    [roomStatus]
+  );
+
+  const handleMarkAllClean = () => {
+    if (cleaningRooms.length === 0) return;
+    if (!window.confirm(`Mark ${cleaningRooms.length} room${cleaningRooms.length > 1 ? 's' : ''} as Cleaned and Available?\n\nRooms: ${cleaningRooms.join(', ')}`)) return;
+    const cleaned = markAllCleaned();
+    toast.success(`${cleaned.length} room${cleaned.length > 1 ? 's' : ''} marked clean: ${cleaned.sort().join(', ')}`);
+  };
+
   const handleCardClick = (room: Room, s: RoomDayStatus) => {
     if (s.state === 'reserved' || s.state === 'occupied') {
       if (s.booking) setSelected({ booking: s.booking, status: s });
+      return;
+    }
+    if (s.state === 'free' && s.cleaning && date === today) {
+      if (window.confirm(`Mark Room ${room.roomNo} as Cleaned and Available?`)) {
+        markCleaned(room.roomNo);
+        toast.success(`Room ${room.roomNo} marked clean`);
+      }
       return;
     }
     const mode = freeCardMode(s);
@@ -357,6 +380,16 @@ const RoomCards = () => {
           <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm status-available" /> Free <span className="font-mono">{counts.free}</span></span>
           <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm status-reserved" /> Reserved <span className="font-mono">{counts.reserved}</span></span>
           <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm status-occupied" /> Occupied <span className="font-mono">{counts.occupied}</span></span>
+          {isToday && cleaningRooms.length > 0 && (
+            <button
+              type="button"
+              onClick={handleMarkAllClean}
+              className="flex items-center gap-1.5 text-xs font-bold text-white status-cleaning px-3 py-1.5 rounded hover:opacity-90 transition-opacity"
+              title="Mark every room that needs cleaning as cleaned and available"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> Mark All Clean ({cleaningRooms.length})
+            </button>
+          )}
         </div>
       </div>
 
@@ -377,16 +410,17 @@ const RoomCards = () => {
                 {catRooms.map((room) => {
                   const s = statuses.get(room.roomNo) || { state: 'free' as const };
                   const booked = s.state === 'reserved' || s.state === 'occupied';
-                  const clickable = booked ? !!s.booking : freeCardMode(s) !== null;
+                  const needsCleaning = s.state === 'free' && !!s.cleaning && isToday;
+                  const clickable = booked ? !!s.booking : needsCleaning || freeCardMode(s) !== null;
                   const title = !clickable
                     ? s.state === 'maintenance'
                       ? 'Under maintenance'
-                      : s.cleaning && isToday
-                        ? 'Marked for cleaning — clear it on the Dashboard first'
-                        : isPast ? 'Past day' : undefined
+                      : isPast ? 'Past day' : undefined
                     : booked
                       ? 'Open guest details'
-                      : isToday ? 'Check in to this room' : 'Reserve this room';
+                      : needsCleaning
+                        ? 'Mark Clean'
+                        : isToday ? 'Check in to this room' : 'Reserve this room';
 
                   return (
                     <button
@@ -415,6 +449,11 @@ const RoomCards = () => {
                       <span className={cn('text-[11px] text-white px-1.5 rounded mt-1 font-bold uppercase', STATUS_TOKEN[s.state])}>
                         {STATUS_LABEL[s.state]}{s.cleaning ? ' · Cleaning' : ''}
                       </span>
+                      {needsCleaning && (
+                        <span className="text-[11px] font-bold mt-1 px-1.5 rounded text-white status-cleaning flex items-center gap-1">
+                          <Sparkles className="w-3 h-3" /> Mark Clean
+                        </span>
+                      )}
                     </button>
                   );
                 })}

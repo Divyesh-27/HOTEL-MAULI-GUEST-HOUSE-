@@ -3,7 +3,6 @@ import { X, Printer, Plus } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 import { Booking, HistoryRecord, AdvancePayment } from '@/types';
 import mauliLogo from '@/assets/mauli-logo.png';
-import { pushHistoryToCloud, deleteBookingFromCloud, pushRoomStatusToCloud } from '@/lib/syncActions';
 import { calculateAccommodationGST, getHotelGSTIN } from '@/utils/gstUtils';
 import { toLocalDateTimeString } from '@/components/modals/GuestDetailsModal';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '@/utils/dateUtils';
@@ -19,8 +18,8 @@ interface BillingModalProps {
 }
 
 const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps) => {
-  const { rooms, bookingRateSnapshots, removeBooking, addHistory, setRoomStatus, setSection, addAdvancePayment, invoiceSettings } = useStore(useShallow(state => ({
-    rooms: state.rooms, bookingRateSnapshots: state.bookingRateSnapshots, removeBooking: state.removeBooking, addHistory: state.addHistory, setRoomStatus: state.setRoomStatus, setSection: state.setSection, addAdvancePayment: state.addAdvancePayment, invoiceSettings: state.invoiceSettings
+  const { rooms, bookingRateSnapshots, removeBookingLocal, addHistory, setRoomStatus, setSection, addAdvancePayment, invoiceSettings } = useStore(useShallow(state => ({
+    rooms: state.rooms, bookingRateSnapshots: state.bookingRateSnapshots, removeBookingLocal: state.removeBookingLocal, addHistory: state.addHistory, setRoomStatus: state.setRoomStatus, setSection: state.setSection, addAdvancePayment: state.addAdvancePayment, invoiceSettings: state.invoiceSettings
   })));
 
   // Handle Escape key to close modal
@@ -353,19 +352,12 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
       invoiceHtml: generateBillHTML(),
     };
 
+    // addHistory / setRoomStatus queue their own cloud uploads.
     addHistory(historyRecord);
-
-    // Sync: push completed booking to cloud
-    pushHistoryToCloud(historyRecord);
-
-    booking.roomNos.forEach((r) => {
-      setRoomStatus(r, 'cleaning');
-      // Sync: push room status to cloud
-      pushRoomStatusToCloud(r, 'cleaning');
-    });
-    removeBooking(booking.id);
-    // Note: we don't deleteBookingFromCloud here because pushHistoryToCloud
-    // already upserts the same local_id as COMPLETED, updating the existing row.
+    booking.roomNos.forEach((r) => setRoomStatus(r, 'cleaning'));
+    // Local only: the cloud row with this id is now the COMPLETED history row,
+    // and a cloud delete here would remove the bill from the phone.
+    removeBookingLocal(booking.id);
 
     // Print Logic
     const htmlContent = generateBillHTML();

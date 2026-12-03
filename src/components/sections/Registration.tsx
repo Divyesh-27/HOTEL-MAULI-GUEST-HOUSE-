@@ -1,4 +1,5 @@
-import { useState, FormEvent, useRef, useEffect } from 'react';
+import { useState, FormEvent, useRef, useEffect, useMemo } from 'react';
+import { UserCheck, X as XIcon } from 'lucide-react';
 import SignatureCanvas from 'react-signature-canvas';
 import { useStore } from '@/store/useStore';
 import { Booking, AdvancePayment, DEFAULT_AC_TO_NON_AC_DISCOUNT_RATES, SectionType } from '@/types';
@@ -10,7 +11,7 @@ import ImageCapture from '@/components/ui/ImageCapture';
 import { generateUUID } from '@/lib/uuid';
 import { pushBookingToCloud, uploadBase64ToStorage } from '@/lib/syncActions';
 import { createRoomHold, releaseRoomHold } from '@/lib/supabaseBridge';
-import { toLocalDateTimeString } from '@/utils/dateUtils';
+import { toLocalDateTimeString, formatDisplayDate } from '@/utils/dateUtils';
 import { createEmptyDraft, createEmptyRegistrationForm, hasDraftContent, RegistrationDraft } from '@/utils/registrationDraft';
 
 import { useShallow } from 'zustand/react/shallow';
@@ -21,13 +22,14 @@ const DEVICE_ID = 'desktop-main';
 
 const Registration = () => {
   const { 
-    rooms, bookings, roomStatus, addBooking, setSection, getNextBillNumber, isDeveloperMode,
+    rooms, bookings, history, roomStatus, addBooking, setSection, getNextBillNumber, isDeveloperMode,
     prefilledRegistration, setPrefilledRegistration, invoiceSettings, roomHolds,
     registrationDraft, setRegistrationDraft,
     rateModes, activeRateModeId, roomModeRates
   } = useStore(useShallow(state => ({
     rooms: state.rooms,
     bookings: state.bookings,
+    history: state.history,
     roomStatus: state.roomStatus,
     addBooking: state.addBooking,
     setSection: state.setSection,
@@ -165,6 +167,38 @@ const Registration = () => {
       setPrefilledRegistration(null);
     }
   }, [prefilledRegistration, setPrefilledRegistration]);
+
+  // --- Returning guest: match the typed mobile number against earlier stays ---
+  const [returningHandledFor, setReturningHandledFor] = useState('');
+  const mobileDigits = formData.mobile.replace(/\D/g, '').slice(-10);
+  const returningGuest = useMemo(() => {
+    if (mobileDigits.length < 10) return null;
+    const stays = [...history, ...bookings].filter(r => (r.mobile || '').replace(/\D/g, '').slice(-10) === mobileDigits);
+    if (stays.length === 0) return null;
+    const when = (r: typeof stays[number]) => Date.parse(('checkoutDate' in r && r.checkoutDate) || r.checkIn || '') || 0;
+    const latest = stays.reduce((a, b) => (when(b) > when(a) ? b : a));
+    return { latest, stays: stays.length };
+  }, [mobileDigits, history, bookings]);
+
+  const fillReturningGuest = () => {
+    if (!returningGuest) return;
+    const g = returningGuest.latest;
+    // Only empty fields are filled. ID proof photos and signatures are never copied.
+    setFormData(prev => ({
+      ...prev,
+      guestName: prev.guestName.trim() ? prev.guestName : g.guestName || '',
+      customerGstin: prev.customerGstin || g.customerGstin || '',
+      address: prev.address || g.address || '',
+      occupation: prev.occupation || g.occupation || '',
+      identityProofType: prev.identityProofType || g.identityProofType || '',
+      carNo: prev.carNo || g.carNo || '',
+      carModel: prev.carModel || g.carModel || '',
+      coming: prev.coming || g.coming || '',
+    }));
+    if (!formData.occupation && g.occupation) setOccSearch(g.occupation);
+    if (!formData.identityProofType && g.identityProofType) setIdProofSearch(g.identityProofType);
+    setReturningHandledFor(mobileDigits);
+  };
 
   // Get available rooms using exact overlap detection for requested check-in and duration
   const availableRooms = getAvailableRoomsForPeriod(
@@ -564,6 +598,29 @@ const Registration = () => {
                   onChange={(e) => setFormData({ ...formData, mobile: e.target.value })}
                   className="w-full h-10 px-3 rounded text-sm border"
                 />
+                {returningGuest && returningHandledFor !== mobileDigits && (
+                  <div className="mt-2 p-2 rounded-md border border-primary/30 bg-primary/10 text-xs text-foreground flex items-start gap-2">
+                    <UserCheck className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                    <div className="flex-1 min-w-0">
+                      <p className="font-bold truncate">Returning guest: {returningGuest.latest.guestName}</p>
+                      <p className="text-muted-foreground">
+                        {returningGuest.stays} earlier stay{returningGuest.stays > 1 ? 's' : ''} · last{' '}
+                        {formatDisplayDate(('checkoutDate' in returningGuest.latest && returningGuest.latest.checkoutDate) || returningGuest.latest.checkIn)}
+                        {returningGuest.latest.roomNos?.length ? `, Room ${returningGuest.latest.roomNos.join(', ')}` : ''}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={fillReturningGuest}
+                        className="mt-1 px-2 py-0.5 rounded bg-primary text-primary-foreground font-bold hover:bg-primary/90"
+                      >
+                        Fill details
+                      </button>
+                    </div>
+                    <button type="button" onClick={() => setReturningHandledFor(mobileDigits)} title="Dismiss" className="text-muted-foreground hover:text-foreground">
+                      <XIcon className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="relative">
                 <label className="block text-sm mb-1 font-bold text-foreground">Occupation</label>
@@ -896,8 +953,8 @@ const Registration = () => {
             </div>
             
             {/* Identity Proof Camera */}
-            <div className="p-3 border rounded bg-white">
-              <ImageCapture 
+            <div className="p-3 border rounded bg-white dark:bg-card">
+              <ImageCapture
                 label="Customer Identity Proof" 
                 imageSrc={formData.identityProof}
                 onCapture={(src) => setFormData(prev => ({ ...prev, identityProof: src }))}
@@ -949,7 +1006,7 @@ const Registration = () => {
             </div>
             
             {/* Discount Section */}
-            <div className="p-2 bg-red-50 border border-red-100 rounded space-y-2">
+            <div className="p-2 bg-red-50 border border-red-100 dark:bg-red-500/10 dark:border-red-500/30 rounded space-y-2">
               <div className="flex justify-between items-center">
                 <label className="block text-sm font-bold text-destructive">Discount (₹)</label>
                 <button
@@ -995,7 +1052,7 @@ const Registration = () => {
                       });
                     }
                   }}
-                  className="text-xs bg-red-100 hover:bg-red-200 text-destructive font-bold px-1.5 py-0.5 rounded border border-red-300 transition-colors"
+                  className="text-xs bg-red-100 hover:bg-red-200 dark:bg-red-500/15 dark:hover:bg-red-500/25 dark:border-red-500/40 text-destructive font-bold px-1.5 py-0.5 rounded border border-red-300 transition-colors"
                 >
                   ⚡ Convert AC to Non-AC
                 </button>
@@ -1019,7 +1076,7 @@ const Registration = () => {
                     discountNote: val === 'AC to Non AC Conversion' ? 'AC room converted to Non-AC' : formData.discountNote
                   });
                 }}
-                className="w-full h-8 px-2 text-xs border border-red-200 rounded bg-white font-medium"
+                className="w-full h-8 px-2 text-xs border border-red-200 dark:border-red-500/30 rounded bg-white dark:bg-card font-medium"
               >
                 <option value="Normal Discount">Normal Discount</option>
                 <option value="AC to Non AC Conversion">AC to Non AC Conversion</option>

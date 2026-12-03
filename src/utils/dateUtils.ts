@@ -51,6 +51,18 @@ export const toLocalDateString = (dateVal?: string | Date | null): string => {
   return '';
 };
 
+/** Screen display: local DD-MM-YYYY. */
+export const formatDisplayDate = (dateVal?: string | Date | null): string => {
+  const dt = toLocalDateTimeString(dateVal);
+  return dt ? `${dt.slice(8, 10)}-${dt.slice(5, 7)}-${dt.slice(0, 4)}` : '-';
+};
+
+/** Screen display: local DD-MM-YYYY HH:mm. */
+export const formatDisplayDateTime = (dateVal?: string | Date | null): string => {
+  const dt = toLocalDateTimeString(dateVal);
+  return dt ? `${formatDisplayDate(dt)} ${dt.slice(11, 16)}` : '-';
+};
+
 /**
  * Formats a date as DD/MM/YYYY for invoice display.
  * Uses local timezone to prevent UTC midnight-shift.

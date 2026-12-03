@@ -4,7 +4,7 @@ import { Bed, CheckCircle, Sparkles, Wrench, CalendarClock, Edit } from 'lucide-
 import { cn } from '@/lib/utils';
 import GuestDetailsModal from '../modals/GuestDetailsModal'; // Import the Modal
 import { Booking } from '@/types';
-import { deleteRoomStatusFromCloud, pushBookingToCloud } from '@/lib/syncActions';
+import { toast } from 'sonner';
 import { normalizeToDayStr, getCheckoutDayStr } from '@/utils/availabilityUtils';
 
 import { useShallow } from 'zustand/react/shallow';
@@ -15,13 +15,13 @@ type FilterType = 'all' | 'occupied' | 'available' | 'reserved' | 'cleaning' | '
 const Dashboard = () => {
   const { 
     rooms, bookings, roomStatus, currentFilter, setFilter, setSection, 
-    markCleaned, getRoomStatus, getOccupiedRooms, getReservedRooms, 
+    markCleaned, markAllCleaned, getRoomStatus, getOccupiedRooms, getReservedRooms,
     getAvailableRooms, convertReservationToCheckIn, updateBooking,
     rateModes, activeRateModeId, roomModeRates
   } = useStore(useShallow(state => ({
-    rooms: state.rooms, bookings: state.bookings, roomStatus: state.roomStatus, 
-    currentFilter: state.currentFilter, setFilter: state.setFilter, setSection: state.setSection, 
-    markCleaned: state.markCleaned, getRoomStatus: state.getRoomStatus, 
+    rooms: state.rooms, bookings: state.bookings, roomStatus: state.roomStatus,
+    currentFilter: state.currentFilter, setFilter: state.setFilter, setSection: state.setSection,
+    markCleaned: state.markCleaned, markAllCleaned: state.markAllCleaned, getRoomStatus: state.getRoomStatus, 
     getOccupiedRooms: state.getOccupiedRooms, getReservedRooms: state.getReservedRooms, 
     getAvailableRooms: state.getAvailableRooms, convertReservationToCheckIn: state.convertReservationToCheckIn, 
     updateBooking: state.updateBooking,
@@ -66,21 +66,27 @@ const Dashboard = () => {
 
   const handleRoomClick = (roomNo: string) => {
     const status = getRoomStatus(roomNo);
+    // markCleaned / convertReservationToCheckIn queue their own cloud uploads.
     if (status === 'cleaning') {
       if (confirm(`Mark Room ${roomNo} as Cleaned and Available?`)) {
         markCleaned(roomNo);
-        deleteRoomStatusFromCloud(roomNo); // Sync: Remove from Supabase
       }
     } else if (status === 'reserved') {
       const booking = bookings.find(b => b.roomNos.includes(roomNo) && b.isReservation);
       if (booking && confirm(`Convert reservation for ${booking.guestName} to Check-In now?`)) {
         convertReservationToCheckIn(booking.id);
-        // Sync: push updated booking status to cloud
-        pushBookingToCloud({ ...booking, isReservation: false, checkIn: new Date().toISOString() });
       }
     } else if (status === 'occupied') {
       setSection('billing');
     }
+  };
+
+  const handleMarkAllClean = () => {
+    const toClean = Object.keys(roomStatus).filter(r => roomStatus[r] === 'cleaning').sort();
+    if (toClean.length === 0) return;
+    if (!confirm(`Mark ${toClean.length} room${toClean.length > 1 ? 's' : ''} as Cleaned and Available?\n\nRooms: ${toClean.join(', ')}`)) return;
+    const cleaned = markAllCleaned();
+    toast.success(`${cleaned.length} room${cleaned.length > 1 ? 's' : ''} marked clean: ${cleaned.sort().join(', ')}`);
   };
 
   const getBookingForRoom = (roomNo: string) => {
@@ -146,12 +152,23 @@ const Dashboard = () => {
               Rate Mode: {activeRateMode.name}
             </span>
           </h3>
-          <button 
-            onClick={() => setFilter('all')}
-            className="text-xs bg-secondary px-3 py-1 rounded hover:bg-secondary/80 transition-colors"
-          >
-            Show All
-          </button>
+          <div className="flex items-center gap-2">
+            {cleaning > 0 && (
+              <button
+                onClick={handleMarkAllClean}
+                className="flex items-center gap-1.5 text-xs font-bold text-white status-cleaning px-3 py-1 rounded hover:opacity-90 transition-opacity"
+                title="Mark every room that needs cleaning as cleaned and available"
+              >
+                <Sparkles className="w-3.5 h-3.5" /> Mark All Clean ({cleaning})
+              </button>
+            )}
+            <button
+              onClick={() => setFilter('all')}
+              className="text-xs bg-secondary px-3 py-1 rounded hover:bg-secondary/80 transition-colors"
+            >
+              Show All
+            </button>
+          </div>
         </div>
 
         {/* Legend */}

@@ -8,6 +8,7 @@ import InvoicePreviewModal from '@/components/modals/InvoicePreviewModal';
 import ConfirmModal from '@/components/modals/ConfirmModal';
 import { deleteBookingFromCloud } from '@/lib/syncActions';
 import { downloadInvoicePDF, generateRecordInvoiceHTML, viewInvoicePDF } from '@/utils/pdfUtils';
+import { formatDisplayDateTime } from '@/utils/dateUtils';
 
 import { useShallow } from 'zustand/react/shallow';
 
@@ -24,14 +25,20 @@ const History = () => {
   const [previewInvoice, setPreviewInvoice] = useState<HistoryRecord | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const filteredHistory = history.filter(record => {
-    const term = searchTerm.toLowerCase();
-    return (
-      record.guestName.toLowerCase().includes(term) ||
-      record.mobile.includes(term) ||
-      record.roomNos.some(r => r.toLowerCase().includes(term))
-    );
-  });
+  const filteredHistory = history
+    .filter(record => {
+      const term = searchTerm.trim().toLowerCase();
+      if (!term) return true;
+      return (
+        (record.guestName || '').toLowerCase().includes(term) ||
+        (record.mobile || '').includes(term) ||
+        (record.roomNos || []).some(r => r.toLowerCase().includes(term)) ||
+        String(record.billNo ?? '') === term
+      );
+    })
+    .sort((a, b) => (Date.parse(b.checkoutDate) || 0) - (Date.parse(a.checkoutDate) || 0));
+
+  const billAmount = (r: HistoryRecord) => r.finalAmount || r.grand_total_with_gst || r.totalPaid || 0;
 
   const handleDelete = (id: string) => {
     setConfirmDeleteId(id);
@@ -68,7 +75,7 @@ const History = () => {
         <Search className="text-muted-foreground w-5 h-5" />
         <input
           type="text"
-          placeholder="Search History by Name, Mobile, or Room..."
+          placeholder="Search History by Name, Mobile, Room or Bill No..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           className="flex-1 bg-transparent border-none focus:outline-none text-foreground placeholder:text-muted-foreground"
@@ -88,29 +95,31 @@ const History = () => {
           <table className="w-full text-left">
             <thead className="bg-secondary text-muted-foreground text-xs uppercase font-bold border-b border-border">
               <tr>
-                <th className="px-6 py-4">Checkout Date</th>
-                <th className="px-6 py-4">Guest Name</th>
-                <th className="px-6 py-4">Room(s)</th>
-                <th className="px-6 py-4">Total Paid</th>
-                <th className="px-6 py-4 text-center">Actions</th>
+                <th className="px-4 py-4">Stay</th>
+                <th className="px-4 py-4">Guest Name</th>
+                <th className="px-4 py-4">Room(s)</th>
+                <th className="px-4 py-4">Bill</th>
+                <th className="px-4 py-4">Paid</th>
+                <th className="px-4 py-4 text-center">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border text-sm font-medium">
               {filteredHistory.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-8 text-center text-muted-foreground">
+                  <td colSpan={6} className="px-6 py-8 text-center text-muted-foreground">
                     {searchTerm ? 'No records found.' : 'No history available.'}
                   </td>
                 </tr>
               ) : (
                 filteredHistory.map((record) => (
                   <tr key={record.id} className="hover:bg-secondary/30 transition-colors">
-                    <td className="px-6 py-4 text-xs">
-                      {new Date(record.checkoutDate).toLocaleDateString()}
+                    <td className="px-4 py-4 text-xs whitespace-nowrap">
+                      <span className="text-muted-foreground">In </span>{formatDisplayDateTime(record.checkIn)}
                       <br/>
-                      <span className="text-muted-foreground">{new Date(record.checkoutDate).toLocaleTimeString()}</span>
+                      <span className="text-muted-foreground">Out </span>{formatDisplayDateTime(record.checkoutDate)}
+                      {record.days ? <span className="text-muted-foreground"> · {record.days} day{record.days > 1 ? 's' : ''}</span> : null}
                     </td>
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-4">
                       {record.guestName?.trim() || (record as any).guest?.trim() || (
                         <span className="text-destructive font-bold italic" title="Guest name missing — click Edit to restore">
                           [Blank Guest Name — Needs Restoration]
@@ -119,13 +128,17 @@ const History = () => {
                       <br/>
                       <span className="text-xs text-muted-foreground">{record.mobile}</span>
                     </td>
-                    <td className="px-6 py-4">{record.roomNos.join(', ')}</td>
-                    <td className="px-6 py-4 font-mono text-status-available">₹{record.totalPaid}</td>
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-4">{(record.roomNos || []).join(', ')}</td>
+                    <td className="px-4 py-4 font-mono whitespace-nowrap">
+                      ₹{billAmount(record)}
+                      {record.billNo ? <><br/><span className="text-xs text-muted-foreground font-sans">Bill #{record.billNo}</span></> : null}
+                    </td>
+                    <td className="px-4 py-4 font-mono text-status-available whitespace-nowrap">₹{record.totalPaid ?? 0}</td>
+                    <td className="px-4 py-4">
                       <div className="flex justify-center items-center gap-1.5 flex-wrap">
                         <button 
                           onClick={() => setViewDetails(record)}
-                          className="p-1.5 hover:bg-blue-100 text-blue-600 rounded transition-colors"
+                          className="p-1.5 hover:bg-blue-100 text-blue-600 dark:text-blue-400 dark:hover:bg-blue-500/20 rounded transition-colors"
                           title="View Details"
                         >
                           <Eye className="w-4 h-4" />
@@ -133,7 +146,7 @@ const History = () => {
                         
                         <button 
                           onClick={() => setEditDetails(record)}
-                          className="p-1.5 hover:bg-amber-100 text-amber-600 rounded transition-colors"
+                          className="p-1.5 hover:bg-amber-100 text-amber-600 dark:text-amber-400 dark:hover:bg-amber-500/20 rounded transition-colors"
                           title="Edit Record"
                         >
                           <Edit2 className="w-4 h-4" />
@@ -141,7 +154,7 @@ const History = () => {
                         
                         <button 
                           onClick={() => setReprintBooking(record)}
-                          className="p-1.5 hover:bg-green-100 text-green-600 rounded transition-colors"
+                          className="p-1.5 hover:bg-green-100 text-green-600 dark:text-green-400 dark:hover:bg-green-500/20 rounded transition-colors"
                           title="Reprint Bill"
                         >
                           <Printer className="w-4 h-4" />
@@ -149,7 +162,7 @@ const History = () => {
 
                         <button 
                           onClick={() => setPreviewInvoice(record)}
-                          className="p-1.5 hover:bg-purple-100 text-purple-600 rounded transition-colors"
+                          className="p-1.5 hover:bg-purple-100 text-purple-600 dark:text-purple-400 dark:hover:bg-purple-500/20 rounded transition-colors"
                           title="View PDF / Invoice Preview"
                         >
                           <FileText className="w-4 h-4" />
@@ -165,7 +178,7 @@ const History = () => {
 
                         <button 
                           onClick={() => handleDelete(record.id)}
-                          className="p-1.5 hover:bg-red-100 text-red-500 rounded transition-colors"
+                          className="p-1.5 hover:bg-red-100 text-red-500 dark:text-red-400 dark:hover:bg-red-500/20 rounded transition-colors"
                           title="Delete Record"
                         >
                           <Trash2 className="w-4 h-4" />

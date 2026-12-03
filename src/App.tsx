@@ -31,7 +31,7 @@ const AppContent = () => {
 };
 
 const App = () => (
-  <ThemeProvider defaultTheme="light" attribute="class">
+  <ThemeProvider defaultTheme="light" attribute="class" enableSystem>
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Toaster />

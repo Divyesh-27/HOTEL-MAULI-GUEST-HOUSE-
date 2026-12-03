@@ -176,6 +176,8 @@ interface StoreState {
   updateBooking: (updatedBooking: Booking) => void;
   removeBooking: (id: string) => void;
   removeBookingById: (id: string) => void;
+  /** Drop a checked-out booking locally only: its cloud row becomes the COMPLETED history row. */
+  removeBookingLocal: (id: string) => void;
   convertReservationToCheckIn: (id: string) => void;
   addAdvancePayment: (bookingId: string, payment: AdvancePayment) => void;
   
@@ -189,6 +191,9 @@ interface StoreState {
   // Actions - Room Status
   setRoomStatus: (roomNo: string, status: 'cleaning' | 'maintenance' | null) => void;
   markCleaned: (roomNo: string) => void;
+  markAllCleaned: () => string[];
+  /** Apply a room status that came from the cloud. Never queues an upload. */
+  applyRemoteRoomStatus: (roomNo: string, status: 'cleaning' | 'maintenance' | null) => void;
   
   // Actions - Staff (Legacy)
   addStaff: (staff: Staff) => void;
@@ -484,6 +489,10 @@ export const useStore = create<StoreState>()(
         deleteBookingFromCloud(id);
         return { bookings: state.bookings.filter((b) => b.id !== id) };
       }),
+
+      removeBookingLocal: (id) => set((state) => ({
+        bookings: state.bookings.filter((b) => b.id !== id),
+      })),
       
       convertReservationToCheckIn: (id) => set((state) => {
         const updated = state.bookings.map((b) =>
@@ -589,9 +598,32 @@ export const useStore = create<StoreState>()(
       }),
       
       markCleaned: (roomNo) => set((state) => {
+        if (state.roomStatus[roomNo] !== 'cleaning') return state;
         const newStatus = { ...state.roomStatus };
         delete newStatus[roomNo];
         deleteRoomStatusFromCloud(roomNo);
+        return { roomStatus: newStatus };
+      }),
+
+      markAllCleaned: () => {
+        const cleaned = Object.keys(get().roomStatus).filter((r) => get().roomStatus[r] === 'cleaning');
+        if (cleaned.length === 0) return cleaned;
+        set((state) => {
+          const newStatus = { ...state.roomStatus };
+          for (const roomNo of cleaned) {
+            delete newStatus[roomNo];
+            deleteRoomStatusFromCloud(roomNo);
+          }
+          return { roomStatus: newStatus };
+        });
+        return cleaned;
+      },
+
+      applyRemoteRoomStatus: (roomNo, status) => set((state) => {
+        if ((state.roomStatus[roomNo] ?? null) === status) return state;
+        const newStatus = { ...state.roomStatus };
+        if (status === null) delete newStatus[roomNo];
+        else newStatus[roomNo] = status;
         return { roomStatus: newStatus };
       }),
       
