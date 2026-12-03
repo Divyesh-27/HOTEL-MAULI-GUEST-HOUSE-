@@ -3,11 +3,9 @@ import { KeyRound, Lock, ShieldCheck, User } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useStore } from '@/store/useStore';
-import { hashPassword } from '@/utils/crypto';
-import { MasterCredential, getStoredMasterCred, saveStoredMasterCred } from '@/lib/masterCredential';
+import { hashPassword, verifyPassword } from '@/utils/crypto';
+import { MasterCredential, getStoredMasterCred, saveStoredMasterCred, getResetCodeHash } from '@/lib/masterCredential';
 
-/** Hardcoded master reset code (owner's choice: no email / OTP). */
-const MASTER_RESET_CODE = '7777';
 const MIN_PASSWORD_LENGTH = 6;
 const MASTER_OPTION = '__master__';
 
@@ -34,10 +32,16 @@ const ForgotPasswordDialog = ({ open, onOpenChange, onReset }: ForgotPasswordDia
   const [confirmPassword, setConfirmPassword] = useState('');
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  // undefined = still loading, null = no reset code set (reset switched off)
+  const [resetCodeHash, setResetCodeHash] = useState<string | null | undefined>(undefined);
+  const [isChecking, setIsChecking] = useState(false);
 
   // Start fresh every time the dialog opens.
   useEffect(() => {
     if (!open) return;
+    setResetCodeHash(undefined);
+    getResetCodeHash().then(setResetCodeHash);
+    setIsChecking(false);
     setStep('code');
     setCode('');
     setCodeError('');
@@ -49,9 +53,13 @@ const ForgotPasswordDialog = ({ open, onOpenChange, onReset }: ForgotPasswordDia
     getStoredMasterCred().then(cred => setMasterCred(cred && cred.username && cred.hash ? cred : null));
   }, [open]);
 
-  const handleCodeSubmit = (e: React.FormEvent) => {
+  const handleCodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (code === MASTER_RESET_CODE) {
+    if (isChecking || !resetCodeHash) return;
+    setIsChecking(true);
+    const { valid } = await verifyPassword(code, resetCodeHash);
+    setIsChecking(false);
+    if (valid) {
       setCodeError('');
       setStep('reset');
     } else {
@@ -126,7 +134,26 @@ const ForgotPasswordDialog = ({ open, onOpenChange, onReset }: ForgotPasswordDia
           </DialogDescription>
         </DialogHeader>
 
-        {step === 'code' ? (
+        {step === 'code' && resetCodeHash === undefined ? (
+          <div className="flex justify-center py-6">
+            <div className="w-6 h-6 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+          </div>
+        ) : step === 'code' && resetCodeHash === null ? (
+          <div className="space-y-4 text-center">
+            <p className="text-sm text-foreground">Password reset is not set up on this computer.</p>
+            <p className="text-sm text-muted-foreground">
+              The owner can turn it on in <span className="font-semibold">Admin Controls → Roles &amp; Users → Password Reset Code</span>.
+              Until then, an Admin can change any staff password from the same screen.
+            </p>
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              className="w-full py-2.5 px-4 bg-secondary text-foreground font-bold rounded-md border border-border hover:bg-secondary/80 transition-all"
+            >
+              Back to Login
+            </button>
+          </div>
+        ) : step === 'code' ? (
           <form onSubmit={handleCodeSubmit} className="space-y-4">
             <div className="space-y-2">
               <label htmlFor="reset-code" className="text-sm font-medium text-foreground flex items-center gap-2">
@@ -137,10 +164,10 @@ const ForgotPasswordDialog = ({ open, onOpenChange, onReset }: ForgotPasswordDia
                 type="password"
                 inputMode="numeric"
                 autoComplete="off"
-                maxLength={4}
+                maxLength={8}
                 value={code}
                 onChange={(e) => {
-                  setCode(e.target.value.replace(/\D/g, '').slice(0, 4));
+                  setCode(e.target.value.replace(/\D/g, '').slice(0, 8));
                   setCodeError('');
                 }}
                 className={`${inputClass} text-center tracking-[0.5em] text-lg`}
@@ -152,10 +179,10 @@ const ForgotPasswordDialog = ({ open, onOpenChange, onReset }: ForgotPasswordDia
             </div>
             <button
               type="submit"
-              disabled={code.length !== 4}
+              disabled={code.length < 4 || isChecking}
               className="w-full py-2.5 px-4 bg-primary text-primary-foreground font-bold rounded-md hover:bg-primary/90 transition-all shadow-md disabled:opacity-50"
             >
-              Verify Code
+              {isChecking ? 'Checking...' : 'Verify Code'}
             </button>
           </form>
         ) : (

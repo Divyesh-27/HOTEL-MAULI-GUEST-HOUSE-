@@ -1070,6 +1070,10 @@ function createWindow() {
   // Store reference for auto-updater IPC
   mainWindow = win;
 
+  // Keep "HOTEL MAULI GUEST HOUSE v<real version>" in the title bar; the page's
+  // <title> used to override it with a stale version number.
+  win.on('page-title-updated', (e) => e.preventDefault());
+
   win.once('ready-to-show', () => {
     // Fill the screen (e.g. 1536x864 effective on a 1080p monitor at 125%)
     // instead of a fixed 1200x800 box. Restoring still goes back to 1200x800.

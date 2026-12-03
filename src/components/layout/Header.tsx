@@ -18,7 +18,7 @@ const sectionTitles: Record<string, string> = {
 
 const Header = () => {
   const currentSection = useStore(state => state.currentSection);
-  const { isSyncing, lastSynced, syncError, executeSync, isConnected } = useSync();
+  const { isSyncing, lastSynced, syncError, executeSync, isConnected, needsSignIn } = useSync();
 
   const currentDate = (() => {
     const d = new Date();
@@ -29,7 +29,9 @@ const Header = () => {
   })();
 
   const handleSyncClick = () => {
-    if (!isConnected) {
+    if (needsSignIn) {
+      toast.info("Cloud sync needs a one-time sign-in: Admin Controls → Settings → Cloud Sync.");
+    } else if (!isConnected) {
       toast.info("Cloud sync is offline — running in local-only mode.");
     }
     executeSync();
@@ -61,7 +63,7 @@ const Header = () => {
             {isSyncing ? <CloudUpload className="h-5 w-5" /> : (!isConnected || syncError) ? <CloudOff className="h-5 w-5" /> : <Cloud className="h-5 w-5" />}
           </button>
           {lastSynced && !syncError && <span className="text-[11px] text-muted-foreground mt-0.5">Synced {lastSynced.getHours()}:{lastSynced.getMinutes().toString().padStart(2, '0')}</span>}
-          {!isConnected && !syncError && <span className="text-[11px] text-orange-500 mt-0.5">Offline</span>}
+          {!isConnected && !syncError && <span className="text-[11px] text-orange-500 mt-0.5">{needsSignIn ? 'Sign in to cloud' : 'Offline'}</span>}
         </div>
 
         <ThemeToggle />

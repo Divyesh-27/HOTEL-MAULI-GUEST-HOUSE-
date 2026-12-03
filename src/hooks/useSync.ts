@@ -12,8 +12,10 @@ import {
   startSyncEngine, 
   getQueueSize, 
   getCurrentStatus, 
-  getLastSuccessfulSync, 
-  SyncDiagnostics 
+  getLastSuccessfulSync,
+  SyncDiagnostics,
+  triggerSyncNow,
+  needsCloudSignIn,
 } from '@/lib/syncEngine';
 import { subscribeToRealtime, unsubscribeFromRealtime } from '@/lib/realtimeSync';
 import { isSupabaseAvailable } from '@/lib/supabaseBridge';
@@ -60,8 +62,9 @@ export const useSync = () => {
   }, [refreshDiagnostics]);
 
   const executeSync = useCallback(async () => {
-    // Kick background sync engine immediately
+    // Kick background sync engine immediately (startSyncEngine is a no-op after the first call)
     startSyncEngine();
+    triggerSyncNow();
     await refreshDiagnostics();
   }, [refreshDiagnostics]);
 
@@ -74,6 +77,7 @@ export const useSync = () => {
 
   return {
     ...diagnostics,
+    needsSignIn: isSupabaseAvailable() && needsCloudSignIn(),
     isSyncing,
     lastSynced,
     syncError,

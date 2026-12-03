@@ -11,6 +11,8 @@ import { APP_VERSION } from '@/constants/version';
 import { useShallow } from 'zustand/react/shallow';
 import { NumberInput } from '@/components/ui/number-input';
 import { AdminRateModesTab } from './AdminRateModesTab';
+import CloudSyncCard from '@/components/admin/CloudSyncCard';
+import ResetCodeCard from '@/components/admin/ResetCodeCard';
 
 const Admin = () => {
   const { 
@@ -555,6 +557,8 @@ const Admin = () => {
 
       {/* --- TAB 2: TAX & INVOICE SETTINGS --- */}
       {activeTab === 'settings' && (
+        <div className="space-y-6">
+        <CloudSyncCard />
         <form onSubmit={handleSaveSettings} className="space-y-6">
           
           {/* Header & Success Banner */}
@@ -966,6 +970,7 @@ const Admin = () => {
           </div>
 
         </form>
+        </div>
       )}
 
       {/* --- TAB 3: DEVELOPER TOOLS --- */}
@@ -1133,13 +1138,16 @@ const Admin = () => {
 
       {/* --- TAB 4: USERS & ROLES --- */}
       {activeTab === 'users' && (
-        <AdminUsersTab 
+        <div className="space-y-6">
+        <ResetCodeCard />
+        <AdminUsersTab
           appUsers={appUsers}
           appRoles={appRoles}
           addAppUser={addAppUser}
           updateAppUser={updateAppUser}
           deleteAppUser={deleteAppUser}
         />
+        </div>
       )}
     </div>
   );

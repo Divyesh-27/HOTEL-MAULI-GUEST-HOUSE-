@@ -10,6 +10,10 @@ import { uploadMediaToCloud } from '@/lib/supabaseBridge';
 import { useStore } from '@/store/useStore';
 import { Booking, HistoryRecord, InvoiceSettings } from '@/types';
 
+/** Only real uploaded URLs go to the cloud, never local base64 image data. */
+const httpUrlOrNull = (v?: string | null): string | null =>
+  typeof v === 'string' && /^https?:\/\//.test(v) ? v : null;
+
 /**
  * Upload a base64 data URL to Supabase Storage.
  * Attempts quick upload if online; if offline or fails, enqueues to background `sync_queue`
@@ -17,6 +21,8 @@ import { Booking, HistoryRecord, InvoiceSettings } from '@/types';
  */
 export async function uploadBase64ToStorage(bucket: string, path: string, base64: string): Promise<string | null> {
   if (!base64) return null;
+  // Aadhaar / ID proof images stay on this computer only: never uploaded or queued.
+  if (bucket === 'identity-proofs') return null;
   if (!base64.startsWith('data:')) return base64; // Already a URL
 
   // Try quick direct upload if network is up
@@ -90,8 +96,8 @@ export async function pushBookingToCloud(booking: Booking) {
       sgst_amount: booking.sgst_amount ?? null,
       total_gst: booking.total_gst ?? null,
       grand_total_with_gst: booking.grand_total_with_gst ?? null,
-      identity_proof_url: booking.identityProofUrl || null,
-      digital_signature_url: booking.digitalSignatureUrl || null,
+      identity_proof_url: null, // ID proofs stay local only
+      digital_signature_url: httpUrlOrNull(booking.digitalSignatureUrl),
       updated_at: new Date().toISOString(),
       version: (booking.version || 0) + 1,
       source: 'desktop',
@@ -156,8 +162,8 @@ export async function pushHistoryToCloud(record: HistoryRecord) {
       grand_total_with_gst: record.grand_total_with_gst ?? null,
       final_amount: record.finalAmount || 0,
       total_paid: record.totalPaid || 0,
-      identity_proof_url: record.identityProofUrl || null,
-      digital_signature_url: record.digitalSignatureUrl || null,
+      identity_proof_url: null, // ID proofs stay local only
+      digital_signature_url: httpUrlOrNull(record.digitalSignatureUrl),
       updated_at: new Date().toISOString(),
       version: (record.version || 0) + 1,
       source: 'desktop',

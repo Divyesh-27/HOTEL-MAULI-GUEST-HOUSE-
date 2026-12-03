@@ -15,7 +15,7 @@
  *   - Media uploads happen asynchronously.
  *   - 30-day cloud retention for bookings.
  */
-import { supabase, isSupabaseAvailable, uploadMediaToCloud } from '@/lib/supabaseBridge';
+import { supabase, isSupabaseAvailable, uploadMediaToCloud, hasCloudSession } from '@/lib/supabaseBridge';
 import { generateUUID } from '@/lib/uuid';
 
 // ============================================================
@@ -131,9 +131,27 @@ export function enqueueSync(module: string, recordId: string, operationType: 'UP
   });
 }
 
+// Not signed in / session expired / row-level security: fixed by signing in,
+// so the change must stay queued and be retried, never marked Failed.
+function isAuthError(error: any): boolean {
+  if (!error) return false;
+  const code = String(error.code || error.status || error.statusCode || '');
+  if (['401', '403', '42501', 'PGRST301', 'PGRST302', 'PGRST303'].includes(code)) return true;
+  const msg = (error.message || String(error)).toLowerCase();
+  return (
+    msg.includes('jwt') ||
+    msg.includes('unauthorized') ||
+    msg.includes('forbidden') ||
+    msg.includes('permission denied') ||
+    msg.includes('row-level security') ||
+    msg.includes('not authenticated')
+  );
+}
+
 // Helper to detect 4xx deterministic client errors that will never succeed on retry
 function isDeterministicClientError(error: any): boolean {
   if (!error) return false;
+  if (isAuthError(error)) return false;
   const status = error.status || error.statusCode || error.code;
   if (typeof status === 'number' && status >= 400 && status < 500) {
     return true;
@@ -167,6 +185,23 @@ function isDeterministicClientError(error: any): boolean {
 // ============================================================
 // SUPABASE TABLE MAPPING & UPLOAD LOGIC
 // ============================================================
+
+// Never send images or rendered HTML, even from ops queued by older versions
+// that spread the whole booking object. ID proofs stay local only.
+const LOCAL_ONLY_KEYS = new Set([
+  'identityProof', 'identity_proof', 'identityProofUrl', 'identity_proof_url',
+  'digitalSignature', 'digital_signature', 'invoiceHtml', 'invoice_html',
+]);
+export function sanitizePayload(payload: Record<string, any>): Record<string, any> {
+  const clean: Record<string, any> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (LOCAL_ONLY_KEYS.has(key)) continue;
+    if (typeof value === 'string' && value.startsWith('data:')) continue;
+    clean[key] = value;
+  }
+  return clean;
+}
+
 async function executeSupabaseOperation(op: SyncOperation): Promise<{ success: boolean; error?: string; isDeterministic?: boolean }> {
   if (!supabase || !isSupabaseAvailable()) {
     return { success: false, error: 'Supabase not available' };
@@ -185,7 +220,7 @@ async function executeSupabaseOperation(op: SyncOperation): Promise<{ success: b
     if (!payload) return { success: false, error: 'No payload for UPSERT', isDeterministic: true };
 
     const record = {
-      ...payload,
+      ...sanitizePayload(payload),
       id: record_id,
       updated_at: payload.updated_at || new Date().toISOString(),
       version: payload.version || 1,
@@ -208,6 +243,8 @@ async function executeMediaUpload(op: SyncOperation): Promise<{ success: boolean
   if (!op.payload) return { success: false, error: 'No payload' };
 
   const { bucket, filePath, base64, bookingId, field } = op.payload;
+  // ID proofs stay local only: drop any such op left over from older versions.
+  if (bucket === 'identity-proofs') return { success: true };
   const url = await uploadMediaToCloud(bucket, filePath, base64);
 
   if (url) {
@@ -255,6 +292,14 @@ async function processQueue() {
     _currentStatus = 'Offline';
     return;
   }
+  // Supabase only accepts signed-in staff. Without a session, keep every
+  // change Pending (nothing is sent, nothing is marked Failed).
+  if (!(await hasCloudSession())) {
+    _needsCloudSignIn = true;
+    _currentStatus = 'Offline';
+    return;
+  }
+  _needsCloudSignIn = false;
 
   isProcessing = true;
   _currentStatus = 'Synchronizing';
@@ -539,6 +584,19 @@ export function getDiagnostics(): SyncDiagnostics {
 
 export function getLastSuccessfulSync(): string | null {
   return _lastSuccessfulSync;
+}
+
+let _needsCloudSignIn = false;
+
+/** True when Supabase is configured but this computer has not signed in to the cloud. */
+export function needsCloudSignIn(): boolean {
+  return _needsCloudSignIn;
+}
+
+/** Push the queue now (manual sync button, after cloud sign-in, after Sync All). */
+export function triggerSyncNow(): void {
+  consecutiveFailures = 0;
+  triggerProcessing();
 }
 
 export function getCurrentStatus(): SyncDiagnostics['status'] {
