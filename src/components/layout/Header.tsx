@@ -2,7 +2,6 @@ import { useStore } from '@/store/useStore';
 import { ThemeToggle } from '../theme-toggle';
 import { useSync } from '@/hooks/useSync';
 import { Cloud, CloudUpload, CloudOff } from 'lucide-react';
-import { APP_VERSION } from '@/constants/version';
 import { toast } from 'sonner';
 
 const sectionTitles: Record<string, string> = {
@@ -68,8 +67,8 @@ const Header = () => {
 
         <ThemeToggle />
         <div>
-          <p className="font-bold text-foreground text-sm">HOTEL MAULI GUEST HOUSE {APP_VERSION}</p>
-          <p className="text-xs text-muted-foreground">Divyesh Jaiswal {APP_VERSION} | Divyesh | {currentDate}</p>
+          <p className="font-bold text-foreground text-sm">HOTEL MAULI GUEST HOUSE</p>
+          <p className="text-xs text-muted-foreground">Divyesh Jaiswal | Divyesh | {currentDate}</p>
         </div>
       </div>
     </header>

@@ -15,7 +15,6 @@ import { useStore } from '@/store/useStore';
 import { SectionType } from '@/types';
 import { cn } from '@/lib/utils';
 import ConfirmModal from '@/components/modals/ConfirmModal';
-import { APP_VERSION } from '@/constants/version';
 
 const navItems: { id: SectionType; label: string; icon: typeof LayoutDashboard; color?: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -69,7 +68,6 @@ const Sidebar = () => {
       <div className="h-24 flex flex-col items-center justify-center border-b border-sidebar-accent bg-sidebar-accent p-2 text-center">
         <h1 className="font-bold text-lg tracking-wide uppercase">Hotel Mauli Guest House</h1>
         <p className="text-xs text-muted">J.R. Jaiswal (Proprietor)</p>
-        <p className="text-[11px] text-muted/60 mt-0.5">v{APP_VERSION}</p>
       </div>
 
       {/* Navigation */}

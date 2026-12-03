@@ -43,6 +43,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "HOTEL MAULI GUEST HOUSE",
+      "uninstallDisplayName": "HOTEL MAULI GUEST HOUSE",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "deleteAppDataOnUninstall": false
