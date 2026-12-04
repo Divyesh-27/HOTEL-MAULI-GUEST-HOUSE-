@@ -17,6 +17,7 @@
  */
 import { supabase, isSupabaseAvailable, uploadMediaToCloud, hasCloudSession } from '@/lib/supabaseBridge';
 import { generateUUID } from '@/lib/uuid';
+import { getDesktopDeviceId } from '@/lib/deviceId';
 
 // ============================================================
 // TYPES
@@ -131,7 +132,7 @@ export function enqueueSync(module: string, recordId: string, operationType: 'UP
     operation_type: operationType,
     payload,
     timestamp: new Date().toISOString(),
-    device: 'desktop',
+    device: getDesktopDeviceId(),
     checksum,
   };
 
@@ -237,7 +238,7 @@ async function executeSupabaseOperation(op: SyncOperation): Promise<{ success: b
       id: record_id,
       updated_at: payload.updated_at || new Date().toISOString(),
       version: payload.version || 1,
-      device: 'desktop',
+      device: getDesktopDeviceId(),
       source: 'desktop',
     };
 

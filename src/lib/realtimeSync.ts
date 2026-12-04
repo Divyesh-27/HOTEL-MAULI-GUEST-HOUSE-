@@ -11,6 +11,17 @@
  * Rows stamped source 'desktop' are this computer's own uploads echoing back
  * and are ignored, so applying a change never queues it again.
  */
+import { getDesktopDeviceId } from '@/lib/deviceId';
+import {
+  adjustmentFromRow,
+  advanceFromRow,
+  attendanceFromRow,
+  borrowFromRow,
+  employeeFromRow,
+  paymentFromRow,
+  shiftFromRow,
+  staffRoleFromRow,
+} from '@/lib/staffRows';
 import { supabase, isSupabaseAvailable, hasCloudSession } from '@/lib/supabaseBridge';
 import { useStore } from '@/store/useStore';
 import { logSyncConflict } from '@/lib/syncEngine';
@@ -166,6 +177,33 @@ export function subscribeToRealtime() {
         }
       }
     })
+    // 5b. Seasons and per-room season rates, edited on a phone
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'rate_modes' }, (payload) => {
+      if (payload.eventType === 'DELETE') {
+        const id = (payload.old as Record<string, any>)?.id;
+        if (id) removeRateModeLocal(id);
+        return;
+      }
+      applyRateModeRow(payload.new as Record<string, any>);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'room_mode_rates' }, (payload) => {
+      if (payload.eventType === 'DELETE') {
+        const id = String((payload.old as Record<string, any>)?.id ?? '');
+        const [modeId, roomNo] = id.split(':');
+        if (modeId && roomNo) applyRoomModeRate(modeId, roomNo, null);
+        return;
+      }
+      applyRoomModeRateRow(payload.new as Record<string, any>);
+    })
+    // 5c. Staff (attendance, advances, borrows ... marked on a phone)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'employees' }, onStaffChange('employees'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, onStaffChange('attendance'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'salary_advances' }, onStaffChange('salary_advances'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'borrows' }, onStaffChange('borrows'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'salary_adjustments' }, onStaffChange('salary_adjustments'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'salary_payments' }, onStaffChange('salary_payments'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'staff_roles' }, onStaffChange('staff_roles'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'shifts' }, onStaffChange('shifts'))
     // 6. Invoice Settings changes
     .on('postgres_changes', { event: '*', schema: 'public', table: 'invoice_settings' }, (payload) => {
       const { eventType, new: newRow } = payload;
@@ -193,6 +231,9 @@ export function subscribeToRealtime() {
           show_gstin_final: newRow.show_gstin_final ?? state.invoiceSettings.show_gstin_final,
           show_breakup_advance: newRow.show_breakup_advance ?? state.invoiceSettings.show_breakup_advance,
           show_breakup_final: newRow.show_breakup_final ?? state.invoiceSettings.show_breakup_final,
+          // Hotel details edited on a phone (Admin Controls → Invoice settings).
+          hotel_name: newRow.hotel_name ?? state.invoiceSettings.hotel_name,
+          hotel_address: newRow.hotel_address ?? state.invoiceSettings.hotel_address,
         });
       }
     })
@@ -262,7 +303,13 @@ export function subscribeToRealtime() {
 // ============================================================
 
 /** Every desktop upload is stamped source 'desktop'; the phone stamps 'mobile'. */
-const isOwnEcho = (row: any) => row?.source === 'desktop';
+/**
+ * Only this computer's own writes are echoes. Another desktop's change (its
+ * own device id, or 'desktop' from versions before 1.12) is applied like a
+ * phone's, so the lodge PC and the home PC stay in step.
+ */
+const isOwnEcho = (row: any) => !!row && row.device === getDesktopDeviceId();
+const fromOtherDesktop = (row: any) => row?.source === 'desktop' && !isOwnEcho(row);
 
 const present = (v: any) => v !== undefined && v !== null;
 const num = (v: any): number | undefined => (present(v) && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : undefined);
@@ -378,6 +425,14 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
     return;
   }
 
+  // A bill corrected on the other desktop: take it if it is newer.
+  if (existingHistory && fromOtherDesktop(row) && row.status === 'COMPLETED') {
+    if (timeOf(row.updated_at) > timeOf(existingHistory.updated_at)) {
+      const record: HistoryRecord = { ...existingHistory, ...bookingFieldsFromRow(row), isReservation: false };
+      useStore.setState(s => ({ history: s.history.map(h => (h.id === record.id ? record : h)) }));
+    }
+    return;
+  }
   // Past bills are kept by the desktop only and are never changed from the phone.
   if (existingHistory) {
     const changed = row.status !== 'COMPLETED' || timeOf(row.updated_at) > timeOf(existingHistory.updated_at);
@@ -458,8 +513,101 @@ export function applyRoomStatusRow(row: Record<string, any> | undefined) {
   if (before === 'cleaning' && status === null) toast.info(`Room ${roomNo} marked clean from the phone.`);
 }
 
+// ---------- seasons (rate modes) ----------
+// Applied straight to the store, never through the store actions: those
+// re-send to the cloud, and the cloud already has this change.
+
+/** A season row from the cloud: add or rename it, and make it active if it is. */
+export function applyRateModeRow(row: Record<string, any> | undefined) {
+  if (!row?.id || isOwnEcho(row)) return;
+  const state = useStore.getState();
+  const modes = state.rateModes || [];
+  const name = String(row.name ?? '').trim() || row.id;
+  const exists = modes.some(m => m.id === row.id);
+  const rateModes = exists ? modes.map(m => (m.id === row.id ? { ...m, name } : m)) : [...modes, { id: row.id, name }];
+  const becameActive = row.is_active === true && state.activeRateModeId !== row.id;
+  useStore.setState({ rateModes, ...(becameActive ? { activeRateModeId: row.id } : {}) });
+  if (becameActive) toast.info(`Rate mode switched to ${name} from the phone.`);
+  else if (!exists) toast.info(`New rate mode from the phone: ${name}.`);
+}
+
+function removeRateModeLocal(id: string) {
+  const state = useStore.getState();
+  if (id === state.activeRateModeId || id === 'normal') return;
+  const { [id]: _gone, ...rest } = state.roomModeRates || {};
+  useStore.setState({ rateModes: (state.rateModes || []).filter(m => m.id !== id), roomModeRates: rest });
+}
+
+function applyRoomModeRate(modeId: string, roomNo: string, rate: number | null) {
+  const state = useStore.getState();
+  const forMode = { ...((state.roomModeRates || {})[modeId] || {}) };
+  if (rate === null || !(rate > 0)) delete forMode[roomNo];
+  else forMode[roomNo] = rate;
+  useStore.setState({ roomModeRates: { ...(state.roomModeRates || {}), [modeId]: forMode } });
+}
+
+export function applyRoomModeRateRow(row: Record<string, any> | undefined) {
+  if (!row?.mode_id || !row?.room_no || isOwnEcho(row)) return;
+  applyRoomModeRate(String(row.mode_id), String(row.room_no), Number(row.rate));
+}
+
+// ---------- staff ----------
+
+/** Cloud table -> store list and reader. */
+const STAFF_SYNC = {
+  employees: { key: 'employees', from: employeeFromRow },
+  attendance: { key: 'attendance', from: attendanceFromRow },
+  salary_advances: { key: 'salaryAdvances', from: advanceFromRow },
+  borrows: { key: 'borrows', from: borrowFromRow },
+  salary_adjustments: { key: 'salaryAdjustments', from: adjustmentFromRow },
+  salary_payments: { key: 'salaryPayments', from: paymentFromRow },
+  staff_roles: { key: 'staffRoles', from: staffRoleFromRow },
+  shifts: { key: 'shifts', from: shiftFromRow },
+} as const;
+type StaffTable = keyof typeof STAFF_SYNC;
+const STAFF_TABLES = Object.keys(STAFF_SYNC) as StaffTable[];
+
+/**
+ * A staff row from a phone or the other desktop. Merged onto the local record,
+ * so fields that never leave this computer (Aadhaar, address) are kept. A
+ * local record changed more recently than the cloud's wins.
+ */
+export function applyStaffRow(table: StaffTable, row: Record<string, any> | undefined) {
+  if (!row?.id || isOwnEcho(row)) return;
+  // Rows without a source are copies of this desktop's own data loaded before
+  // two-way staff sync; never pull those back over the local records.
+  if (!row.source) return;
+  const { key, from } = STAFF_SYNC[table];
+  const state = useStore.getState() as Record<string, any>;
+  const list: Array<Record<string, any>> = state[key] || [];
+  const existing = list.find(x => x.id === row.id);
+  if (existing && timeOf(existing.updated_at) > timeOf(row.updated_at)) return;
+  const merged = { ...(existing || {}), ...from(row as any) };
+  useStore.setState({ [key]: existing ? list.map(x => (x.id === row.id ? merged : x)) : [...list, merged] } as any);
+}
+
+function removeStaffRow(table: StaffTable, id: string) {
+  const { key } = STAFF_SYNC[table];
+  const state = useStore.getState() as Record<string, any>;
+  const list: Array<Record<string, any>> = state[key] || [];
+  if (list.some(x => x.id === id)) useStore.setState({ [key]: list.filter(x => x.id !== id) } as any);
+}
+
+function onStaffChange(table: StaffTable) {
+  return (payload: any) => {
+    if (payload.eventType === 'DELETE') {
+      const id = payload.old?.id;
+      if (id) removeStaffRow(table, id);
+      return;
+    }
+    applyStaffRow(table, payload.new);
+  };
+}
+
 const LAST_CATCH_UP_KEY = 'cloud_last_catch_up_at';
-const NOT_DESKTOP = 'source.is.null,source.neq.desktop';
+const STAFF_CATCH_UP_KEY = 'cloud_last_staff_catch_up_at';
+/** Everything not written by this computer (phones, the cloud, the other desktop). */
+const notThisDevice = () => `device.is.null,device.neq.${getDesktopDeviceId()}`;
 
 /**
  * Phone changes made while this computer was off or offline never arrive as
@@ -482,10 +630,15 @@ async function runCatchUp() {
   if (!supabase) return;
   const startedAt = new Date().toISOString();
   const since = localStorage.getItem(LAST_CATCH_UP_KEY) || '1970-01-01T00:00:00Z';
+  // Seasons and staff came to the desktop in 1.12: their first catch-up reads
+  // everything, so phone changes made before this version are not skipped.
+  const staffSince = localStorage.getItem(STAFF_CATCH_UP_KEY) || '1970-01-01T00:00:00Z';
   try {
-    const [statuses, bookings] = await Promise.all([
-      supabase.from('room_statuses').select('*').or(NOT_DESKTOP).gt('updated_at', since),
-      supabase.from('bookings').select('*').or(NOT_DESKTOP).gt('updated_at', since).order('updated_at'),
+    const [statuses, bookings, modes, modeRates] = await Promise.all([
+      supabase.from('room_statuses').select('*').or(notThisDevice()).gt('updated_at', since),
+      supabase.from('bookings').select('*').or(notThisDevice()).gt('updated_at', since).order('updated_at'),
+      supabase.from('rate_modes').select('*').or(notThisDevice()).gt('updated_at', staffSince).order('updated_at'),
+      supabase.from('room_mode_rates').select('*').or(notThisDevice()).gt('updated_at', staffSince),
     ]);
     if (statuses.error || bookings.error) {
       console.warn('[Realtime] Catch-up failed:', statuses.error?.message || bookings.error?.message);
@@ -493,6 +646,16 @@ async function runCatchUp() {
     }
     (statuses.data || []).forEach(applyRoomStatusRow);
     (bookings.data || []).forEach(applyBookingRow);
+    // Seasons are optional tables: a failure there must not block bookings.
+    if (!modes.error) (modes.data || []).forEach(applyRateModeRow);
+    if (!modeRates.error) (modeRates.data || []).forEach(applyRoomModeRateRow);
+    const staff = await Promise.all(
+      STAFF_TABLES.map(t => supabase!.from(t).select('*').or(notThisDevice()).gt('updated_at', staffSince).order('updated_at')),
+    );
+    staff.forEach((res, i) => {
+      if (!res.error) (res.data || []).forEach(r => applyStaffRow(STAFF_TABLES[i], r));
+    });
+    if (!modes.error && !modeRates.error && staff.every(r => !r.error)) localStorage.setItem(STAFF_CATCH_UP_KEY, startedAt);
     localStorage.setItem(LAST_CATCH_UP_KEY, startedAt);
     const n = (statuses.data?.length || 0) + (bookings.data?.length || 0);
     if (n) console.log(`[Realtime] Catch-up applied ${n} phone change(s).`);

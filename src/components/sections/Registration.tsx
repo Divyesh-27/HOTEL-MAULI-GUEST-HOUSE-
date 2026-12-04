@@ -2,7 +2,7 @@ import { useState, FormEvent, useRef, useEffect, useMemo } from 'react';
 import { UserCheck, X as XIcon } from 'lucide-react';
 import SignatureCanvas from 'react-signature-canvas';
 import { useStore } from '@/store/useStore';
-import { Booking, AdvancePayment, DEFAULT_AC_TO_NON_AC_DISCOUNT_RATES, SectionType } from '@/types';
+import { Booking, AdvancePayment, BookingRateSnapshot, DEFAULT_AC_TO_NON_AC_DISCOUNT_RATES, SectionType } from '@/types';
 import { cn } from '@/lib/utils';
 import { getAvailableRoomsForPeriod } from '@/utils/availabilityUtils';
 import { findFirstConflictDate, stayOverlapMessage } from '@/utils/roomDayStatus';
@@ -16,7 +16,10 @@ import { createEmptyDraft, createEmptyRegistrationForm, hasDraftContent, Registr
 
 import { useShallow } from 'zustand/react/shallow';
 import { NumberInput } from '@/components/ui/number-input';
-import { getActiveRateMode, getRoomRateForMode } from '@/utils/rateModeUtils';
+import { buildRateSnapshot, getActiveRateMode, getRoomRateForMode } from '@/utils/rateModeUtils';
+
+/** Snapshot mode id for hand-typed rates; the phone app uses the same id. */
+const CUSTOM_RATE_MODE_ID = 'custom';
 
 const DEVICE_ID = 'desktop-main';
 
@@ -46,10 +49,36 @@ const Registration = () => {
     roomModeRates: state.roomModeRates
   })));
 
-  // Season / rate mode: new bookings are charged the active mode's rate.
+  // Season / rate mode: new bookings use the active mode's rate unless the
+  // desk picks another season here or types its own rate for a room.
   const activeRateMode = getActiveRateMode({ rooms, rateModes, activeRateModeId });
-  const rateOf = (roomNo: string) =>
-    getRoomRateForMode(rooms.find(r => r.roomNo === roomNo), activeRateMode.id, roomModeRates);
+  const allModes = rateModes && rateModes.length ? rateModes : [activeRateMode];
+  const [regModeId, setRegModeId] = useState(activeRateMode.id);
+  const regMode = allModes.find(m => m.id === regModeId) ?? activeRateMode;
+  /** roomNo -> per-night rate typed at the desk. */
+  const [customRates, setCustomRates] = useState<Record<string, number>>({});
+  const seasonRateOf = (roomNo: string) =>
+    getRoomRateForMode(rooms.find(r => r.roomNo === roomNo), regMode.id, roomModeRates);
+  const rateOf = (roomNo: string) => customRates[roomNo] ?? seasonRateOf(roomNo);
+  const bookingRateSnapshots = useStore(state => state.bookingRateSnapshots);
+  /** Newest hand-typed rate used for a room, for a one-click reuse. */
+  const lastCustomRate = (roomNo: string): number | null => {
+    let best: { at: string; rate: number } | null = null;
+    for (const snap of Object.values(bookingRateSnapshots || {})) {
+      const rate = snap.modeId === CUSTOM_RATE_MODE_ID ? snap.rates?.[roomNo] : undefined;
+      if (rate && rate > 0 && (!best || (snap.created_at || '') > best.at)) best = { at: snap.created_at || '', rate };
+    }
+    return best ? best.rate : null;
+  };
+  /** The rates locked into the booking: the picked season, with typed rates on top. */
+  const buildBookingSnapshot = (roomNos: string[]): BookingRateSnapshot => {
+    const base = buildRateSnapshot(roomNos, regMode, { rooms, rateModes, activeRateModeId, roomModeRates });
+    const typed = roomNos.filter(r => customRates[r] > 0 && customRates[r] !== base.rates[r]);
+    if (typed.length === 0) return base;
+    const rates = { ...base.rates };
+    for (const r of typed) rates[r] = customRates[r];
+    return { modeId: CUSTOM_RATE_MODE_ID, modeName: 'Custom', rates, created_at: new Date().toISOString() };
+  };
   const sigPadRef = useRef<any>(null);
   
   const [formData, setFormData] = useState(() => registrationDraft?.formData ?? createEmptyRegistrationForm());
@@ -361,7 +390,8 @@ const Registration = () => {
       source: 'desktop',
     };
 
-    addBooking(booking);
+    addBooking(booking, buildBookingSnapshot(selectedRooms));
+    setCustomRates({});
     
     // Immediately push to cloud
     pushBookingToCloud(booking);
@@ -910,8 +940,18 @@ const Registration = () => {
             <div>
               <label className="flex items-center justify-between text-sm mb-2 font-bold text-foreground">
                 <span>Select Room(s) *</span>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-primary/10 text-primary border border-primary/20" title="Rates shown are for the active rate mode. Change it in Admin → Season Rates.">
-                  Rate Mode: {activeRateMode.name}
+                <span className="flex items-center gap-1.5 text-xs font-bold">
+                  Rate Mode
+                  <select
+                    value={regMode.id}
+                    onChange={(e) => { setRegModeId(e.target.value); setCustomRates({}); }}
+                    title="Season used for this booking. Set each season's rates in Admin Controls → Rates."
+                    className="h-7 px-2 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20"
+                  >
+                    {allModes.map(m => (
+                      <option key={m.id} value={m.id}>{m.name}{m.id === activeRateMode.id ? ' (active)' : ''}</option>
+                    ))}
+                  </select>
                 </span>
               </label>
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-3 border rounded bg-secondary/30">
@@ -946,9 +986,40 @@ const Registration = () => {
                 )})}
               </div>
               {selectedRooms.length > 0 && (
-                <p className="mt-2 text-sm font-bold text-accent text-right">
-                  {selectedRooms.length} Rooms Selected | Total Rent: ₹{getTotalRate()}/day
-                </p>
+                <div className="mt-2 space-y-2 rounded border p-3 bg-card">
+                  <p className="text-xs font-bold text-muted-foreground">Rate per night (type to set a custom rate)</p>
+                  {selectedRooms.map(rNo => {
+                    const season = seasonRateOf(rNo);
+                    const last = lastCustomRate(rNo);
+                    const typed = customRates[rNo] !== undefined && customRates[rNo] !== season;
+                    return (
+                      <div key={rNo} className="flex flex-wrap items-center gap-2">
+                        <span className="w-14 text-sm font-bold">{rNo}</span>
+                        <span className="text-sm">₹</span>
+                        <NumberInput
+                          min="0"
+                          value={rateOf(rNo)}
+                          onValueChange={(v) => setCustomRates(prev => ({ ...prev, [rNo]: v }))}
+                          className="w-28 h-9 px-2 rounded text-sm border"
+                        />
+                        {typed && <span className="text-xs text-muted-foreground">Custom · {regMode.name} ₹{season}</span>}
+                        {last !== null && last !== rateOf(rNo) && (
+                          <button type="button" onClick={() => setCustomRates(prev => ({ ...prev, [rNo]: last }))} className="h-8 px-3 rounded-full text-xs font-bold border border-accent/40 text-accent hover:bg-accent/10">
+                            Last custom ₹{last}
+                          </button>
+                        )}
+                        {typed && (
+                          <button type="button" onClick={() => setCustomRates(prev => { const n = { ...prev }; delete n[rNo]; return n; })} className="h-8 px-3 rounded-full text-xs border text-muted-foreground hover:bg-secondary">
+                            Back to ₹{season}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <p className="text-sm font-bold text-accent text-right">
+                    {selectedRooms.length} Rooms Selected | Total Rent: ₹{getTotalRate()}/day
+                  </p>
+                </div>
               )}
             </div>
             

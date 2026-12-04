@@ -197,7 +197,8 @@ interface StoreState {
   setRegistrationDraft: (draft: RegistrationDraft | null) => void;
   
   // Actions - Bookings
-  addBooking: (booking: Booking) => void;
+  /** `rateSnapshot`: the season or hand-typed rates picked at the desk; the active season's rates when omitted. */
+  addBooking: (booking: Booking, rateSnapshot?: BookingRateSnapshot) => void;
   updateBooking: (updatedBooking: Booking) => void;
   removeBooking: (id: string) => void;
   removeBookingById: (id: string) => void;
@@ -471,7 +472,7 @@ export const useStore = create<StoreState>()(
       setRegistrationDraft: (draft) => set({ registrationDraft: draft }),
       
       // Bookings
-      addBooking: (booking) => set((state) => {
+      addBooking: (booking, rateSnapshot) => set((state) => {
         const stamped = {
           ...booking,
           updated_at: new Date().toISOString(),
@@ -486,7 +487,9 @@ export const useStore = create<StoreState>()(
         const snapshots = state.bookingRateSnapshots || {};
         const bookingRateSnapshots = snapshots[stamped.id]
           ? snapshots
-          : { ...snapshots, [stamped.id]: buildRateSnapshot(stamped.roomNos, getActiveRateMode(state), state) };
+          : { ...snapshots, [stamped.id]: rateSnapshot ?? buildRateSnapshot(stamped.roomNos, getActiveRateMode(state), state) };
+        // Send again once the snapshot is stored, so the cloud row carries the locked rates.
+        setTimeout(() => pushBookingToCloud(stamped), 0);
 
         return { bookings: [...state.bookings, stamped], bookingRateSnapshots };
       }),
