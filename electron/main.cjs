@@ -304,6 +304,15 @@ function initSchema() {
   database.run(`CREATE INDEX IF NOT EXISTS idx_sync_queue_status ON sync_queue(status);`);
   database.run(`CREATE INDEX IF NOT EXISTS idx_sync_logs_timestamp ON sync_logs(timestamp);`);
 
+  // Uploads queued by old versions sent the raw booking (signature and ID
+  // images included), which the cloud rejected ("no 'advance' column"). They
+  // are Failed and never retried; the bookings themselves are in the app's
+  // state and are re-sent by the current mapping. Drop the stale copies so
+  // the images are not kept in the queue.
+  database.run(
+    `DELETE FROM sync_queue WHERE status = 'Failed' AND (payload LIKE '%"digitalSignature"%' OR payload LIKE '%"identityProof"%')`
+  );
+
   console.log('[DB] Schema initialized.');
 }
 

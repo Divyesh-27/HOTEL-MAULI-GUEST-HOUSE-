@@ -356,6 +356,27 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
   const state = useStore.getState();
   const existingBooking = state.bookings.find(b => b.id === row.id);
   const existingHistory = state.history.find(h => h.id === row.id);
+  const existingCancelled = (state.cancelledBookings || []).find(c => c.id === row.id);
+
+  // Cancelled on a phone, or by the cloud's rule for reservations never
+  // checked in. Leaves the active list (frees the room, out of revenue) but is
+  // kept so a phone can restore it. Never pushed back: the cloud is right.
+  if (row.status === 'CANCELLED') {
+    if (existingHistory) return; // a checked-out bill is never cancelled
+    const base = existingBooking || existingCancelled || newBookingDefaults(row.id);
+    const record = {
+      ...base,
+      ...bookingFieldsFromRow(row),
+      cancelledAt: row.cancelled_at || new Date().toISOString(),
+      cancelReason: row.cancel_reason || '',
+    };
+    useStore.setState(s => ({
+      bookings: s.bookings.filter(b => b.id !== row.id),
+      cancelledBookings: [record, ...(s.cancelledBookings || []).filter(c => c.id !== row.id)],
+    }));
+    toast.info(`Booking cancelled: ${record.guestName || 'Guest'}${record.roomNos?.length ? ` (Room ${record.roomNos.join(', ')})` : ''}.`);
+    return;
+  }
 
   // Past bills are kept by the desktop only and are never changed from the phone.
   if (existingHistory) {
@@ -370,7 +391,12 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
   }
 
   const fields = bookingFieldsFromRow(row);
-  const base = existingBooking || newBookingDefaults(row.id);
+  const restored = existingCancelled ? (({ cancelledAt: _at, cancelReason: _why, ...rest }) => rest)(existingCancelled) : undefined;
+  const base = existingBooking || restored || newBookingDefaults(row.id);
+  // Restored on a phone: it leaves the cancelled list and is a booking again.
+  if (existingCancelled) {
+    useStore.setState(s => ({ cancelledBookings: (s.cancelledBookings || []).filter(c => c.id !== row.id) }));
+  }
 
   if (row.status === 'COMPLETED') {
     const record: HistoryRecord = {
@@ -399,7 +425,8 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
       ? s.bookings.map(b => (b.id === booking.id ? booking : b))
       : [...s.bookings, booking],
   }));
-  if (!existingBooking) toast.info(`New booking from phone: ${booking.guestName}.`);
+  if (existingCancelled) toast.info(`Booking restored: ${booking.guestName}.`);
+  else if (!existingBooking) toast.info(`New booking from phone: ${booking.guestName}.`);
 }
 
 /** Apply a room_statuses row from the cloud (realtime event or catch-up). */

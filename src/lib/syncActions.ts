@@ -5,10 +5,15 @@
  * All push/delete actions return immediately so UI components (`Dashboard`, `Registration`, etc.)
  * feel 100% instantaneous and offline-safe.
  */
+import { parseRevenueDate } from '@/utils/revenueDate';
 import { enqueueSync } from '@/lib/syncEngine';
 import { uploadMediaToCloud } from '@/lib/supabaseBridge';
 import { useStore } from '@/store/useStore';
-import { Booking, HistoryRecord, InvoiceSettings } from '@/types';
+import {
+  Booking, HistoryRecord, InvoiceSettings,
+  Employee, StaffRole, Shift, AttendanceRecord,
+  SalaryAdvance, BorrowRecord, SalaryAdjustment, SalaryPayment,
+} from '@/types';
 
 /** Only real uploaded URLs go to the cloud, never local base64 image data. */
 const httpUrlOrNull = (v?: string | null): string | null =>
@@ -420,4 +425,416 @@ export async function deleteAppUserFromCloud(id: string) {
   } catch (err) {
     console.error('[SyncActions] deleteAppUserFromCloud error:', err);
   }
+}
+
+// ============================================================
+// EMPLOYEES (new granular table for mobile)
+// ============================================================
+
+export async function pushEmployeeToCloud(emp: Employee) {
+  try {
+    // Columns match the cloud table (and the phone's reader) one to one.
+    enqueueSync('employees', emp.id, 'UPSERT', {
+      id: emp.id,
+      name: emp.name,
+      role_id: emp.roleId || null,
+      shift_id: emp.shiftId || null,
+      monthly_salary: emp.monthlySalary,
+      joining_date: emp.joiningDate || null,
+      status: emp.status || 'active',
+      phone: emp.phone || null,
+      last_working_date: emp.lastWorkingDate || null,
+      deleted_at: emp.deleted_at || null,
+      ...staffStamp(emp),
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushEmployeeToCloud error:', err);
+  }
+}
+
+/** Columns every staff row carries. Aadhaar and photos never leave the desktop. */
+function staffStamp(r: { created_at?: string; updated_at?: string }) {
+  return {
+    created_at: r.created_at || new Date().toISOString(),
+    updated_at: r.updated_at || new Date().toISOString(),
+    source: 'desktop',
+  };
+}
+
+export async function deleteEmployeeFromCloud(id: string) {
+  try {
+    enqueueSync('employees', id, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteEmployeeFromCloud error:', err);
+  }
+}
+
+// ============================================================
+// STAFF ROLES (new granular table for mobile)
+// ============================================================
+
+export async function pushStaffRoleToCloud(role: StaffRole) {
+  try {
+    enqueueSync('staff_roles', role.id, 'UPSERT', {
+      id: role.id,
+      name: role.name,
+      deleted_at: role.deleted_at || null,
+      ...staffStamp(role),
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushStaffRoleToCloud error:', err);
+  }
+}
+
+export async function deleteStaffRoleFromCloud(id: string) {
+  try {
+    enqueueSync('staff_roles', id, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteStaffRoleFromCloud error:', err);
+  }
+}
+
+// ============================================================
+// SHIFTS (new granular table for mobile)
+// ============================================================
+
+export async function pushShiftToCloud(shift: Shift) {
+  try {
+    enqueueSync('shifts', shift.id, 'UPSERT', {
+      id: shift.id,
+      name: shift.name,
+      start_time: shift.startTime || null,
+      end_time: shift.endTime || null,
+      deleted_at: shift.deleted_at || null,
+      ...staffStamp(shift),
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushShiftToCloud error:', err);
+  }
+}
+
+export async function deleteShiftFromCloud(id: string) {
+  try {
+    enqueueSync('shifts', id, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteShiftFromCloud error:', err);
+  }
+}
+
+// ============================================================
+// ATTENDANCE (new granular table for mobile)
+// ============================================================
+
+export async function pushAttendanceToCloud(record: AttendanceRecord) {
+  try {
+    // Status goes up exactly as the desktop stores it ('Present', 'Half Day',
+    // 'Paid Leave', ...): the phone runs the same salary rules on it.
+    enqueueSync('attendance', record.id, 'UPSERT', {
+      id: record.id,
+      employee_id: record.employeeId,
+      date: record.date,
+      status: record.status,
+      deleted_at: record.deleted_at || null,
+      ...staffStamp(record),
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushAttendanceToCloud error:', err);
+  }
+}
+
+export async function deleteAttendanceFromCloud(id: string) {
+  try {
+    enqueueSync('attendance', id, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteAttendanceFromCloud error:', err);
+  }
+}
+
+// ============================================================
+// SALARY ADVANCES (new granular table for mobile)
+// ============================================================
+
+export async function pushSalaryAdvanceToCloud(adv: SalaryAdvance) {
+  try {
+    enqueueSync('salary_advances', adv.id, 'UPSERT', {
+      id: adv.id,
+      employee_id: adv.employeeId,
+      amount: adv.amount,
+      deducted_amount: adv.deducted_amount || 0,
+      date: adv.date,
+      transaction_date: adv.transactionDate || adv.date,
+      status: adv.status || 'Open',
+      payout_id: adv.payoutId || null,
+      reason: adv.reason || null,
+      kind: adv.kind || 'advance',
+      source_payout_id: adv.sourcePayoutId || null,
+      debt_from_cycle_index: adv.debtFromCycleIndex ?? null,
+      owed_by_employee: adv.owedByEmployee ?? null,
+      resolutions: adv.resolutions ?? null,
+      deleted_at: adv.deleted_at || null,
+      ...staffStamp(adv),
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushSalaryAdvanceToCloud error:', err);
+  }
+}
+
+export async function deleteSalaryAdvanceFromCloud(id: string) {
+  try {
+    enqueueSync('salary_advances', id, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteSalaryAdvanceFromCloud error:', err);
+  }
+}
+
+// ============================================================
+// BORROWS (new granular table for mobile)
+// ============================================================
+
+export async function pushBorrowToCloud(borrow: BorrowRecord) {
+  try {
+    enqueueSync('borrows', borrow.id, 'UPSERT', {
+      id: borrow.id,
+      employee_id: borrow.employeeId,
+      amount: borrow.amount,
+      repaid_amount: borrow.repaid_amount || 0,
+      status: borrow.status,
+      date: borrow.date,
+      transaction_date: borrow.transactionDate || borrow.date,
+      payout_id: borrow.payoutId || null,
+      reason: borrow.reason || null,
+      deleted_at: borrow.deleted_at || null,
+      ...staffStamp(borrow),
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushBorrowToCloud error:', err);
+  }
+}
+
+export async function deleteBorrowFromCloud(id: string) {
+  try {
+    enqueueSync('borrows', id, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteBorrowFromCloud error:', err);
+  }
+}
+
+// ============================================================
+// SALARY ADJUSTMENTS (new granular table for mobile)
+// ============================================================
+
+export async function pushSalaryAdjustmentToCloud(adj: SalaryAdjustment) {
+  try {
+    enqueueSync('salary_adjustments', adj.id, 'UPSERT', {
+      id: adj.id,
+      employee_id: adj.employeeId,
+      cycle_id: adj.cycleId || null,
+      amount: adj.amount,
+      reason: adj.reason || null,
+      type: adj.type,
+      status: adj.status,
+      payout_id: adj.payoutId || null,
+      deleted_at: adj.deleted_at || null,
+      ...staffStamp(adj),
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushSalaryAdjustmentToCloud error:', err);
+  }
+}
+
+export async function deleteSalaryAdjustmentFromCloud(id: string) {
+  try {
+    enqueueSync('salary_adjustments', id, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteSalaryAdjustmentFromCloud error:', err);
+  }
+}
+
+// ============================================================
+// SALARY PAYMENTS (new granular table for mobile)
+// ============================================================
+
+export async function pushSalaryPaymentToCloud(payment: SalaryPayment) {
+  try {
+    enqueueSync('salary_payments', payment.id, 'UPSERT', {
+      id: payment.id,
+      employee_id: payment.employeeId,
+      month: payment.month,
+      slip_number: payment.slipNumber || null,
+      cycle_start: payment.cycleStart || null,
+      cycle_end: payment.cycleEnd || null,
+      cycle_days: payment.cycleDays ?? null,
+      salary_used: payment.salaryUsed ?? null,
+      per_day: payment.perDay ?? null,
+      gross: payment.gross,
+      present_days: payment.presentDays ?? null,
+      absent_days: payment.absentDays ?? null,
+      paid_leave_days: payment.paidLeaveDays ?? null,
+      unpaid_leave_days: payment.unpaidLeaveDays ?? null,
+      not_marked_days: payment.notMarkedDays ?? null,
+      half_days: payment.halfDays ?? null,
+      pay_basis_days: payment.payBasisDays ?? null,
+      payable_amount: payment.payableAmount ?? null,
+      is_transition_cycle: payment.isTransitionCycle ?? null,
+      attendance_deduction: payment.attendanceDeduction ?? null,
+      earned_amount: payment.earnedAmount ?? null,
+      advance_deducted: payment.advance_deducted || 0,
+      carried_forward_advance_in: payment.carriedForwardAdvanceIn ?? null,
+      carried_forward_advance_out: payment.carriedForwardAdvanceOut ?? null,
+      borrow_deducted: payment.borrow_deducted || 0,
+      adjustments_total: payment.adjustmentsTotal ?? null,
+      net_paid: payment.net_paid,
+      paid_on: payment.paid_on,
+      payment_ref: payment.payment_ref || null,
+      note: payment.note || null,
+      status: payment.status || 'Paid',
+      is_final_settlement: payment.isFinalSettlement ?? null,
+      last_working_date: payment.lastWorkingDate || null,
+      deleted_at: payment.deleted_at || null,
+      ...staffStamp(payment),
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushSalaryPaymentToCloud error:', err);
+  }
+}
+
+export async function deleteSalaryPaymentFromCloud(id: string) {
+  try {
+    enqueueSync('salary_payments', id, 'DELETE');
+  } catch (err) {
+    console.error('[SyncActions] deleteSalaryPaymentFromCloud error:', err);
+  }
+}
+
+// ============================================================
+// REVENUE DAILY (the same figures as the desktop's Revenue screen)
+// ============================================================
+
+type RevenueSource = {
+  id: string;
+  checkIn?: string;
+  checkoutDate?: string;
+  finalAmount?: number;
+  payMode?: string;
+  advance?: number;
+  advancePayments?: Array<{ date?: string; amount: number; payMode?: string }>;
+};
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** Local YYYY-MM-DD, parsed exactly like the Revenue screen does. */
+const dayOf = (v?: string) => parseRevenueDate(v)?.ymd ?? '';
+
+/**
+ * One day's takings, counted exactly as the Revenue screen counts them: every
+ * advance on the day it was paid (refunds are negative advances), plus the
+ * balance collected at checkout on the checkout day.
+ */
+export async function pushRevenueDailyToCloud(date: string, bookings: RevenueSource[], history: RevenueSource[]) {
+  try {
+    let cash = 0;
+    let online = 0;
+    const ids: string[] = [];
+    const add = (id: string, amount: number, mode?: string) => {
+      if (!mode || mode.toLowerCase() === 'cash') cash += amount;
+      else online += amount;
+      if (!ids.includes(id)) ids.push(id);
+    };
+    for (const b of [...bookings, ...history]) {
+      const pays = b.advancePayments && b.advancePayments.length > 0 ? b.advancePayments : null;
+      if (pays) {
+        for (const p of pays) if (dayOf(p.date) === date) add(b.id, p.amount, p.payMode);
+      } else if (b.advance && dayOf(b.checkIn) === date) {
+        add(b.id, b.advance, 'cash');
+      }
+    }
+    for (const h of history) {
+      const advTotal = h.advancePayments && h.advancePayments.length > 0 ? h.advancePayments.reduce((a, p) => a + p.amount, 0) : h.advance || 0;
+      const remaining = (h.finalAmount || 0) - advTotal;
+      if (remaining > 0 && dayOf(h.checkoutDate) === date) add(h.id, remaining, h.payMode);
+    }
+
+    const [y, m, d] = date.split('-').map(Number);
+    if (ids.length === 0) {
+      enqueueSync('revenue_daily', date, 'DELETE');
+      return;
+    }
+    enqueueSync('revenue_daily', date, 'UPSERT', {
+      id: date,
+      date,
+      day: WEEKDAYS[new Date(y, m - 1, d).getDay()],
+      cash,
+      online,
+      total: cash + online,
+      booking_ids: ids,
+      booking_count: ids.length,
+      updated_at: new Date().toISOString(),
+      source: 'desktop',
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushRevenueDailyToCloud error:', err);
+  }
+}
+
+/** Every day a booking moved money on: advances, refunds, check-in and checkout. */
+export function revenueDaysOf(rec: RevenueSource): string[] {
+  const days = new Set<string>();
+  for (const p of rec.advancePayments || []) days.add(dayOf(p.date));
+  days.add(dayOf(rec.checkIn));
+  days.add(dayOf(rec.checkoutDate));
+  days.delete('');
+  return [...days];
+}
+
+/** Recompute the cloud's daily totals for each day this booking touched. */
+export function pushRevenueForRecord(rec: RevenueSource) {
+  const { bookings, history } = useStore.getState();
+  for (const day of revenueDaysOf(rec)) void pushRevenueDailyToCloud(day, bookings || [], history || []);
+}
+
+// ============================================================
+// BULK INITIAL SYNC — push all existing staff data to cloud
+// ============================================================
+
+export async function syncAllStaffDataToCloud() {
+  const state = useStore.getState();
+
+  for (const role of state.staffRoles || []) {
+    if (!role.deleted_at) await pushStaffRoleToCloud(role);
+  }
+  for (const shift of state.shifts || []) {
+    if (!shift.deleted_at) await pushShiftToCloud(shift);
+  }
+  for (const emp of state.employees || []) {
+    if (!emp.deleted_at) await pushEmployeeToCloud(emp);
+  }
+  for (const rec of state.attendance || []) {
+    if (!rec.deleted_at) await pushAttendanceToCloud(rec);
+  }
+  for (const adv of state.salaryAdvances || []) {
+    if (!adv.deleted_at) await pushSalaryAdvanceToCloud(adv);
+  }
+  for (const borrow of state.borrows || []) {
+    if (!borrow.deleted_at) await pushBorrowToCloud(borrow);
+  }
+  for (const adj of state.salaryAdjustments || []) {
+    if (!adj.deleted_at) await pushSalaryAdjustmentToCloud(adj);
+  }
+  for (const payment of state.salaryPayments || []) {
+    if (!payment.deleted_at) await pushSalaryPaymentToCloud(payment);
+  }
+
+  const dateSet = new Set<string>();
+  for (const r of [...(state.bookings || []), ...(state.history || [])]) {
+    for (const d of revenueDaysOf(r)) dateSet.add(d);
+  }
+  for (const date of dateSet) {
+    await pushRevenueDailyToCloud(date, state.bookings || [], state.history || []);
+  }
+
+  console.log('[SyncActions] Bulk staff data sync complete');
+}
+
+// Expose for one-time console call: window.syncAllStaffDataToCloud()
+if (typeof window !== 'undefined') {
+  (window as any).syncAllStaffDataToCloud = syncAllStaffDataToCloud;
 }

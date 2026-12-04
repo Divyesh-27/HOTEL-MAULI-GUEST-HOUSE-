@@ -40,6 +40,23 @@ import {
   deleteRateModeFromCloud,
   pushRoomModeRateToCloud,
   deleteRoomModeRateFromCloud,
+  pushEmployeeToCloud,
+  deleteEmployeeFromCloud,
+  pushStaffRoleToCloud,
+  deleteStaffRoleFromCloud,
+  pushShiftToCloud,
+  deleteShiftFromCloud,
+  pushAttendanceToCloud,
+  deleteAttendanceFromCloud,
+  pushSalaryAdvanceToCloud,
+  deleteSalaryAdvanceFromCloud,
+  pushBorrowToCloud,
+  deleteBorrowFromCloud,
+  pushSalaryAdjustmentToCloud,
+  deleteSalaryAdjustmentFromCloud,
+  pushSalaryPaymentToCloud,
+  deleteSalaryPaymentFromCloud,
+  pushRevenueForRecord,
 } from '@/lib/syncActions';
 
 // --- ELECTRON STORAGE ADAPTER ---
@@ -119,6 +136,8 @@ interface BillCounter {
   count: number;
 }
 
+export type CancelledBooking = Booking & { cancelledAt?: string; cancelReason?: string };
+
 interface StoreState {
   // Auth
   isAuthenticated: boolean;
@@ -129,6 +148,12 @@ interface StoreState {
   rooms: Room[];
   bookings: Booking[];
   history: HistoryRecord[];
+  /**
+   * Bookings cancelled on a phone (or by the cloud's 7-day rule for unused
+   * reservations). Kept, not deleted: a phone can restore one, and it then
+   * comes back as a booking. Not counted in revenue or room availability.
+   */
+  cancelledBookings: CancelledBooking[];
   roomStatus: RoomStatus;
   staff: Staff[];
   staffLogs: StaffLog[];
@@ -389,6 +414,7 @@ export const useStore = create<StoreState>()(
       bookingRateSnapshots: {},
       bookings: [],
       history: [],
+      cancelledBookings: [],
       roomStatus: {},
       staff: [],
       staffLogs: [],
@@ -482,11 +508,15 @@ export const useStore = create<StoreState>()(
       
       removeBooking: (id) => set((state) => {
         deleteBookingFromCloud(id);
+        const gone = state.bookings.find((b) => b.id === id);
+        if (gone) setTimeout(() => pushRevenueForRecord(gone), 100);
         return { bookings: state.bookings.filter((b) => b.id !== id) };
       }),
       
       removeBookingById: (id) => set((state) => {
         deleteBookingFromCloud(id);
+        const gone = state.bookings.find((b) => b.id === id);
+        if (gone) setTimeout(() => pushRevenueForRecord(gone), 100);
         return { bookings: state.bookings.filter((b) => b.id !== id) };
       }),
 
@@ -526,7 +556,10 @@ export const useStore = create<StoreState>()(
             : b
         );
         const changed = updated.find(b => b.id === bookingId);
-        if (changed) pushBookingToCloud(changed);
+        if (changed) {
+          pushBookingToCloud(changed);
+          setTimeout(() => pushRevenueForRecord(changed), 100);
+        }
         return { bookings: updated };
       }),
       
@@ -539,6 +572,8 @@ export const useStore = create<StoreState>()(
           version: (record.version || 0) + 1,
         };
         pushHistoryToCloud(stamped);
+        // After the state update lands, so the totals include this bill.
+        setTimeout(() => pushRevenueForRecord(stamped), 100);
         return { history: [stamped, ...state.history] };
       }),
 
@@ -550,8 +585,9 @@ export const useStore = create<StoreState>()(
           version: (updatedRecord.version || 0) + 1,
         };
         pushHistoryToCloud(stamped);
+        setTimeout(() => pushRevenueForRecord(stamped), 100);
         return {
-          history: state.history.map((h) => 
+          history: state.history.map((h) =>
             h.id === stamped.id ? stamped : h
           )
         };
@@ -671,6 +707,7 @@ export const useStore = create<StoreState>()(
           updated_at: new Date().toISOString(),
         };
         set((state) => ({ staffRoles: [...state.staffRoles, newRole] }));
+        void pushStaffRoleToCloud(newRole);
         return newRole;
       },
 
@@ -682,6 +719,7 @@ export const useStore = create<StoreState>()(
           updated_at: new Date().toISOString(),
         };
         set((state) => ({ shifts: [...state.shifts, newShift] }));
+        void pushShiftToCloud(newShift);
         return newShift;
       },
 
@@ -692,6 +730,8 @@ export const useStore = create<StoreState>()(
         if (updates.name !== undefined && !updates.name.trim()) return { success: false, error: 'Shift name cannot be empty.' };
         const now = new Date().toISOString();
         set({ shifts: state.shifts.map((sh) => (sh.id === id ? { ...sh, ...updates, name: (updates.name ?? sh.name).trim(), updated_at: now } : sh)) });
+        const updatedShift = get().shifts.find(s => s.id === id);
+        if (updatedShift) void pushShiftToCloud(updatedShift);
         return { success: true };
       },
 
@@ -706,6 +746,7 @@ export const useStore = create<StoreState>()(
         }
         const now = new Date().toISOString();
         set({ shifts: state.shifts.map((sh) => (sh.id === id ? { ...sh, deleted_at: now, updated_at: now } : sh)) });
+        void deleteShiftFromCloud(id);
         return { success: true };
       },
 
@@ -717,31 +758,36 @@ export const useStore = create<StoreState>()(
           updated_at: new Date().toISOString(),
         };
         set((state) => ({ employees: [...state.employees, newEmployee] }));
+        void pushEmployeeToCloud(newEmployee);
         return newEmployee;
       },
 
-      updateEmployee: (id, updates) => set((state) => {
-        const emp = state.employees.find((e) => e.id === id);
-        if (!emp) return state;
+      updateEmployee: (id, updates) => {
+        set((state) => {
+          const emp = state.employees.find((e) => e.id === id);
+          if (!emp) return state;
 
-        // After a payout, the joining date only changes through changeJoiningDate
-        // (reason + validation + audit), never silently here.
-        let safeUpdates = { ...updates };
-        if (updates.joiningDate && updates.joiningDate !== emp.joiningDate) {
-          const hasPaidSlip = (state.salaryPayments || []).some(
-            (p) => p.employeeId === id && p.status === 'Paid' && !p.deleted_at
-          );
-          if (hasPaidSlip) {
-            safeUpdates.joiningDate = emp.joiningDate;
+          // After a payout, the joining date only changes through changeJoiningDate
+          // (reason + validation + audit), never silently here.
+          let safeUpdates = { ...updates };
+          if (updates.joiningDate && updates.joiningDate !== emp.joiningDate) {
+            const hasPaidSlip = (state.salaryPayments || []).some(
+              (p) => p.employeeId === id && p.status === 'Paid' && !p.deleted_at
+            );
+            if (hasPaidSlip) {
+              safeUpdates.joiningDate = emp.joiningDate;
+            }
           }
-        }
 
-        return {
-          employees: state.employees.map((e) =>
-            e.id === id ? { ...e, ...safeUpdates, updated_at: new Date().toISOString() } : e
-          ),
-        };
-      }),
+          return {
+            employees: state.employees.map((e) =>
+              e.id === id ? { ...e, ...safeUpdates, updated_at: new Date().toISOString() } : e
+            ),
+          };
+        });
+        const updatedEmp = get().employees.find(e => e.id === id);
+        if (updatedEmp) void pushEmployeeToCloud(updatedEmp);
+      },
 
       changeJoiningDate: (id, newDate, reason) => {
         const state = get();
@@ -756,6 +802,8 @@ export const useStore = create<StoreState>()(
         if (!hasPaidSlip) {
           // No payouts: behaves as before
           set({ employees: state.employees.map((e) => (e.id === id ? { ...e, joiningDate: newDate, updated_at: now } : e)) });
+          const emp2 = get().employees.find(e => e.id === id);
+          if (emp2) void pushEmployeeToCloud(emp2);
           return { success: true };
         }
         const trimmed = (reason || '').trim();
@@ -778,16 +826,22 @@ export const useStore = create<StoreState>()(
             reason: 'Joining date ' + formatDDMMYYYY(emp.joiningDate) + ' -> ' + formatDDMMYYYY(newDate) + ': ' + trimmed,
           }],
         });
+        const emp3 = get().employees.find(e => e.id === id);
+        if (emp3) void pushEmployeeToCloud(emp3);
         return { success: true };
       },
 
-      softDeleteEmployee: (id) => set((state) => ({
-        employees: state.employees.map((emp) =>
-          emp.id === id ? { ...emp, status: 'inactive', deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() } : emp
-        ),
-      })),
+      softDeleteEmployee: (id) => {
+        set((state) => ({
+          employees: state.employees.map((emp) =>
+            emp.id === id ? { ...emp, status: 'inactive', deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() } : emp
+          ),
+        }));
+        const emp = get().employees.find(e => e.id === id);
+        if (emp) void pushEmployeeToCloud(emp);
+      },
 
-      markAttendance: (employeeId, date, status) => set((state) => {
+      markAttendance: (employeeId, date, status) => { set((state) => {
         const emp = state.employees.find((e) => e.id === employeeId && !e.deleted_at);
         if (!emp) return state;
 
@@ -865,7 +919,21 @@ export const useStore = create<StoreState>()(
           attendance: updatedAttendance,
           salaryAdjustments: newAdjustments,
         };
-      }),
+      });
+        // Sync attendance to cloud
+        const att = get().attendance?.find(a => a.employeeId === employeeId && a.date === date && !a.deleted_at);
+        if (status !== null && att) void pushAttendanceToCloud(att);
+        else if (status === null) {
+          // Find the soft-deleted record to get its id for cloud delete
+          const deleted = get().attendance?.find(a => a.employeeId === employeeId && a.date === date && a.deleted_at);
+          if (deleted) void deleteAttendanceFromCloud(deleted.id);
+        }
+        // Sync any auto-generated adjustment
+        const lastAdj = get().salaryAdjustments?.slice(-1)[0];
+        if (lastAdj && lastAdj.type === 'auto_attendance_change' && lastAdj.employeeId === employeeId) {
+          void pushSalaryAdjustmentToCloud(lastAdj);
+        }
+      },
 
       markAllPresent: (date) => {
         const state = get();
@@ -892,7 +960,7 @@ export const useStore = create<StoreState>()(
         return toMark.length;
       },
 
-      addSalaryAdvance: (advance) => set((state) => {
+      addSalaryAdvance: (advance) => { set((state) => {
         const emp = state.employees.find((e) => e.id === advance.employeeId);
         const now = new Date().toISOString();
         const advAmount = Number(advance.amount);
@@ -943,7 +1011,16 @@ export const useStore = create<StoreState>()(
           salaryAdvances: [...state.salaryAdvances, newAdvance],
           salaryAdjustments: newAdjustments,
         };
-      }),
+      });
+        // Sync the new advance to cloud
+        const lastAdv = get().salaryAdvances?.slice(-1)[0];
+        if (lastAdv && lastAdv.employeeId === advance.employeeId) void pushSalaryAdvanceToCloud(lastAdv);
+        // Sync late adjustment if one was created
+        const lastLateAdj = get().salaryAdjustments?.slice(-1)[0];
+        if (lastLateAdj && lastLateAdj.type === 'late_advance' && lastLateAdj.employeeId === advance.employeeId) {
+          void pushSalaryAdjustmentToCloud(lastLateAdj);
+        }
+      },
 
       updateSalaryAdvance: (id, updates) => {
         const state = get();
@@ -977,22 +1054,26 @@ export const useStore = create<StoreState>()(
         return { success: true };
       },
 
-      addBorrow: (borrow) => set((state) => {
-        const now = new Date().toISOString();
-        const newBorrow: BorrowRecord = {
-          id: generateUUID(),
-          employeeId: borrow.employeeId,
-          amount: Number(borrow.amount),
-          repaid_amount: 0,
-          status: 'outstanding',
-          date: borrow.date,
-          transactionDate: borrow.date,
-          reason: borrow.reason || undefined,
-          created_at: now,
-          updated_at: now,
-        };
-        return { borrows: [...state.borrows, newBorrow] };
-      }),
+      addBorrow: (borrow) => {
+        set((state) => {
+          const now = new Date().toISOString();
+          const newBorrow: BorrowRecord = {
+            id: generateUUID(),
+            employeeId: borrow.employeeId,
+            amount: Number(borrow.amount),
+            repaid_amount: 0,
+            status: 'outstanding',
+            date: borrow.date,
+            transactionDate: borrow.date,
+            reason: borrow.reason || undefined,
+            created_at: now,
+            updated_at: now,
+          };
+          return { borrows: [...state.borrows, newBorrow] };
+        });
+        const lastBorrow = get().borrows?.slice(-1)[0];
+        if (lastBorrow && lastBorrow.employeeId === borrow.employeeId) void pushBorrowToCloud(lastBorrow);
+      },
 
       updateBorrow: (id, updates) => {
         const state = get();
@@ -1043,6 +1124,7 @@ export const useStore = create<StoreState>()(
         set((state) => ({
           salaryAdjustments: [...(state.salaryAdjustments || []), newAdj],
         }));
+        void pushSalaryAdjustmentToCloud(newAdj);
         return newAdj;
       },
 
@@ -1244,6 +1326,25 @@ export const useStore = create<StoreState>()(
           salaryPayments: [...(state.salaryPayments || []), newPayment],
           salaryDeductionLedger: [...(state.salaryDeductionLedger || []), ...newLedgerItems],
         });
+
+        // Sync payment and all updated records to cloud
+        void pushSalaryPaymentToCloud(newPayment);
+        for (const adv of get().salaryAdvances?.filter(a => a.payoutId === paymentId) || []) {
+          void pushSalaryAdvanceToCloud(adv);
+        }
+        for (const b of get().borrows?.filter(b2 => b2.payoutId === paymentId) || []) {
+          void pushBorrowToCloud(b);
+        }
+        for (const adj of get().salaryAdjustments?.filter(a => a.payoutId === paymentId) || []) {
+          void pushSalaryAdjustmentToCloud(adj);
+        }
+        for (const debt of newDebts) {
+          void pushSalaryAdvanceToCloud(debt);
+        }
+        if (payout.isFinalSettlement) {
+          const emp = get().employees.find(e => e.id === payout.employeeId);
+          if (emp) void pushEmployeeToCloud(emp);
+        }
 
         return { success: true, paymentId, slipNumber };
       },
@@ -2099,6 +2200,7 @@ export const useStore = create<StoreState>()(
         bookingRateSnapshots: state.bookingRateSnapshots,
         bookings: state.bookings,
         history: state.history,
+        cancelledBookings: state.cancelledBookings,
         roomStatus: state.roomStatus,
         staff: state.staff,
         staffLogs: state.staffLogs,
