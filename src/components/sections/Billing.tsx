@@ -1,3 +1,4 @@
+import { confirmMissingDetails } from '@/utils/checkInReminder';
 import { useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { Booking } from '@/types';
@@ -34,7 +35,7 @@ const Billing = () => {
   });
 
   const handleCheckIn = (booking: Booking) => {
-    if (confirm(`Convert reservation for ${booking.guestName} to Check-In now?`)) {
+    if (confirm(`Convert reservation for ${booking.guestName} to Check-In now?`) && confirmMissingDetails(booking)) {
       convertReservationToCheckIn(booking.id);
     }
   };

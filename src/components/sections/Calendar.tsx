@@ -1,3 +1,4 @@
+import { confirmMissingDetails } from '@/utils/checkInReminder';
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, X, Plus, Users, CalendarDays, Receipt } from 'lucide-react';
 import { useStore } from '@/store/useStore';
@@ -50,7 +51,7 @@ const Calendar = () => {
   };
 
   const handleCheckIn = (id: string, guestName: string) => {
-    if (confirm(`Convert reservation for ${guestName} to Check-In now?`)) {
+    if (confirm(`Convert reservation for ${guestName} to Check-In now?`) && confirmMissingDetails(bookings.find(b => b.id === id))) {
       convertReservationToCheckIn(id);
       setSelectedDayBookings(null);
     }

@@ -1,3 +1,4 @@
+import { confirmMissingDetails } from '@/utils/checkInReminder';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, CalendarDays, LogIn, Receipt, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -171,6 +172,7 @@ const RoomCards = () => {
     if (!selected) return;
     const b = selected.booking;
     if (!window.confirm(`Convert reservation for ${b.guestName} to Check-In now?`)) return;
+    if (!confirmMissingDetails(b)) return;
     convertReservationToCheckIn(b.id);
     closeModal();
   };

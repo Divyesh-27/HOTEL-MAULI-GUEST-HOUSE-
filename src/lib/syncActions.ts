@@ -834,6 +834,24 @@ export async function syncAllStaffDataToCloud() {
   console.log('[SyncActions] Bulk staff data sync complete');
 }
 
+const STAFF_UPLOAD_KEY = 'staff_full_upload_v1';
+
+/**
+ * Once per computer: send every employee, role, shift, attendance and salary
+ * record to the cloud. Before v1.11 staff were sent only when changed, so a
+ * desktop's existing staff never reached the phones. Aadhaar and address are
+ * never sent (pushEmployeeToCloud leaves them out).
+ */
+export async function uploadAllStaffOnce() {
+  try {
+    if (localStorage.getItem(STAFF_UPLOAD_KEY)) return;
+    await syncAllStaffDataToCloud();
+    localStorage.setItem(STAFF_UPLOAD_KEY, new Date().toISOString());
+  } catch (err) {
+    console.error('[SyncActions] uploadAllStaffOnce error:', err);
+  }
+}
+
 // Expose for one-time console call: window.syncAllStaffDataToCloud()
 if (typeof window !== 'undefined') {
   (window as any).syncAllStaffDataToCloud = syncAllStaffDataToCloud;

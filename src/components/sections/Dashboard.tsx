@@ -1,3 +1,4 @@
+import { confirmMissingDetails } from '@/utils/checkInReminder';
 import { useState } from 'react'; // Added useState
 import { useStore } from '@/store/useStore';
 import { Bed, CheckCircle, Sparkles, Wrench, CalendarClock, Edit } from 'lucide-react'; // Added Edit icon
@@ -73,7 +74,7 @@ const Dashboard = () => {
       }
     } else if (status === 'reserved') {
       const booking = bookings.find(b => b.roomNos.includes(roomNo) && b.isReservation);
-      if (booking && confirm(`Convert reservation for ${booking.guestName} to Check-In now?`)) {
+      if (booking && confirm(`Convert reservation for ${booking.guestName} to Check-In now?`) && confirmMissingDetails(booking)) {
         convertReservationToCheckIn(booking.id);
       }
     } else if (status === 'occupied') {

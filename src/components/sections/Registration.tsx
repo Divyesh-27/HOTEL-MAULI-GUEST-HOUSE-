@@ -286,6 +286,12 @@ const Registration = () => {
       alert('Please enter a valid guest name.');
       return;
     }
+    // A reservation needs only name, mobile, dates and room (owner's rule, 5
+    // Dec 2026). Checking in now: remind about a missing address or ID.
+    if (!formData.isReservation) {
+      const missing = [!formData.address?.trim() && 'address', !formData.identityProofType && 'ID proof'].filter(Boolean);
+      if (missing.length && !window.confirm(`${trimmedGuestName} has no ${missing.join(' or ')} yet. Check in anyway? You can add it later.`)) return;
+    }
 
     // Never allow a stay that overlaps another booking of the same room. The
     // room list only hides overlapping rooms; a room ticked earlier stays
@@ -724,10 +730,9 @@ const Registration = () => {
             </div>
 
             <div>
-              <label className="block text-sm mb-1 font-bold text-foreground">Full Address *</label>
+              <label className="block text-sm mb-1 font-bold text-foreground">Full Address</label>
               <textarea
                 id="reg-field-address"
-                required
                 rows={2}
                 value={formData.address}
                 onChange={(e) => setFormData({ ...formData, address: e.target.value })}
@@ -738,12 +743,11 @@ const Registration = () => {
             {/* --- PERSONS ROW (UPDATED) --- */}
             <div className="grid grid-cols-3 gap-4">
               <div className="col-span-1">
-                <label className="block text-sm mb-1 font-bold text-foreground">Count *</label>
+                <label className="block text-sm mb-1 font-bold text-foreground">Count</label>
                 <input
                   id="reg-field-persons"
                   type="number"
                   min="1"
-                  required
                   placeholder="No."
                   value={formData.persons}
                   onChange={(e) => setFormData({ ...formData, persons: e.target.value })}

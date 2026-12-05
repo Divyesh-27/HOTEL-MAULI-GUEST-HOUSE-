@@ -26,7 +26,7 @@ import { supabase, isSupabaseAvailable, hasCloudSession } from '@/lib/supabaseBr
 import { useStore } from '@/store/useStore';
 import { logSyncConflict } from '@/lib/syncEngine';
 import {
-  pushBookingToCloud, pushHistoryToCloud, pushRoomStatusToCloud, deleteRoomStatusFromCloud,
+  pushBookingToCloud, pushHistoryToCloud, pushRoomStatusToCloud, deleteRoomStatusFromCloud, pushRevenueForRecord, uploadAllStaffOnce,
 } from '@/lib/syncActions';
 import { Booking, HistoryRecord, Room } from '@/types';
 import { RealtimeChannel } from '@supabase/supabase-js';
@@ -293,6 +293,9 @@ export function subscribeToRealtime() {
       if (status === 'SUBSCRIBED') {
         console.log('[Realtime] Successfully subscribed to all Supabase synchronization channels.');
         catchUpFromCloud();
+        // Staff added before staff sync existed never reached the cloud: send
+        // this computer's whole staff list once, so phones see them.
+        void uploadAllStaffOnce();
       }
     });
 }
@@ -425,18 +428,30 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
     return;
   }
 
-  // A bill corrected on the other desktop: take it if it is newer.
-  if (existingHistory && fromOtherDesktop(row) && row.status === 'COMPLETED') {
+  // A bill edited on a phone or the other desktop (owner's rule, 5 Dec 2026:
+  // every bill is editable). Taken when newer; revenue for its days is redone.
+  if (existingHistory && row.status === 'COMPLETED') {
     if (timeOf(row.updated_at) > timeOf(existingHistory.updated_at)) {
-      const record: HistoryRecord = { ...existingHistory, ...bookingFieldsFromRow(row), isReservation: false };
+      applyRateSnapshotFromRow(row);
+      const fields = bookingFieldsFromRow(row);
+      const record: HistoryRecord = {
+        ...existingHistory,
+        ...fields,
+        isReservation: false,
+        checkoutDate: fields.checkoutDate || existingHistory.checkoutDate,
+        finalAmount: fields.finalAmount ?? existingHistory.finalAmount,
+        totalPaid: fields.totalPaid ?? existingHistory.totalPaid,
+      };
       useStore.setState(s => ({ history: s.history.map(h => (h.id === record.id ? record : h)) }));
+      pushRevenueForRecord(existingHistory);
+      pushRevenueForRecord(record);
+      if (!fromOtherDesktop(row)) toast.info(`Bill updated from the phone: ${record.guestName}.`);
     }
     return;
   }
-  // Past bills are kept by the desktop only and are never changed from the phone.
+  // A checked-out bill never goes back to being a booking.
   if (existingHistory) {
-    const changed = row.status !== 'COMPLETED' || timeOf(row.updated_at) > timeOf(existingHistory.updated_at);
-    if (changed) overrideWithDesktop(existingHistory, true, 'past bills can only be changed on the desktop');
+    overrideWithDesktop(existingHistory, true, 'a checked-out bill cannot become a booking again');
     return;
   }
   // Desktop wins when it changed this booking after the phone did.
@@ -445,6 +460,9 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
     return;
   }
 
+  // The rates the booking locked in (season, or typed at the desk on a phone),
+  // so its bill here uses them and not today's rates.
+  applyRateSnapshotFromRow(row);
   const fields = bookingFieldsFromRow(row);
   const restored = existingCancelled ? (({ cancelledAt: _at, cancelReason: _why, ...rest }) => rest)(existingCancelled) : undefined;
   const base = existingBooking || restored || newBookingDefaults(row.id);
@@ -482,6 +500,19 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
   }));
   if (existingCancelled) toast.info(`Booking restored: ${booking.guestName}.`);
   else if (!existingBooking) toast.info(`New booking from phone: ${booking.guestName}.`);
+}
+
+/** Stores a cloud row's locked-in rates as this booking's rate snapshot. */
+function applyRateSnapshotFromRow(row: Record<string, any>) {
+  const rates = row.room_rates;
+  if (!rates || typeof rates !== 'object' || Array.isArray(rates) || Object.keys(rates).length === 0) return;
+  const snap = {
+    modeId: String(row.rate_mode || 'normal'),
+    modeName: String(row.rate_mode_name || row.rate_mode || 'Normal'),
+    rates: Object.fromEntries(Object.entries(rates).map(([k, v]) => [k, Number(v) || 0])),
+    created_at: row.created_at || row.updated_at || new Date().toISOString(),
+  };
+  useStore.setState(s => ({ bookingRateSnapshots: { ...(s.bookingRateSnapshots || {}), [row.id]: snap } }));
 }
 
 /** Apply a room_statuses row from the cloud (realtime event or catch-up). */
