@@ -3,9 +3,11 @@
  *
  * A guest uploads their ID photo into the private 'guest-id-photos' bucket.
  * The lodge computer (the one with "Save guest ID photos here" ticked in
- * Admin → Cloud Sync) copies each photo into the booking's identityProof,
- * deletes the cloud copy and marks the form archived. Photos of forms the
- * guest never finished are deleted without being kept.
+ * Admin → Cloud Sync) copies each photo into the booking's identityProof as
+ * soon as the desk applies the form. The cloud copy stays while the guest is
+ * staying, so the phones can still show the ID, and is deleted once the
+ * booking is checked out, cancelled or deleted (or after 30 days). Photos of
+ * forms the guest never finished are deleted without being kept.
  */
 import { supabase, hasCloudSession } from '@/lib/supabaseBridge';
 import { useStore } from '@/store/useStore';
@@ -14,6 +16,27 @@ const KEEPER_KEY = 'keep_guest_id_photos';
 const BUCKET = 'guest-id-photos';
 /** A filled form the desk never applied is archived after this long anyway. */
 const SUBMITTED_GRACE_MS = 24 * 60 * 60 * 1000;
+/** The cloud copy is removed after this long even if the stay never ends. */
+const CLOUD_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+const SAVED_KEY = 'guest_id_saved_forms';
+
+const savedForms = (): Set<string> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(SAVED_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+};
+const markSaved = (id: string) => {
+  const s = savedForms();
+  s.add(id);
+  localStorage.setItem(SAVED_KEY, JSON.stringify([...s].slice(-500)));
+};
+
+/** Still staying (or reserved): the phones may want to see the ID. */
+function stayOpen(bookingId: string): boolean {
+  return useStore.getState().bookings.some((b) => b.id === bookingId);
+}
 
 export const isIdPhotoKeeper = () => localStorage.getItem(KEEPER_KEY) === '1';
 export function setIdPhotoKeeper(on: boolean) {
@@ -28,6 +51,7 @@ interface FormRow {
   booking_id: string;
   status: string;
   submitted_at: string | null;
+  applied_at: string | null;
   photo_paths: string[];
 }
 
@@ -90,7 +114,7 @@ export async function archiveGuestIdPhotos(now: Date = new Date()): Promise<numb
   try {
     const { data, error } = await supabase
       .from('guest_forms')
-      .select('id, token, booking_id, status, submitted_at, photo_paths')
+      .select('id, token, booking_id, status, submitted_at, applied_at, photo_paths')
       .is('photos_archived_at', null)
       .neq('status', 'pending')
       .limit(50);
@@ -110,24 +134,34 @@ export async function archiveGuestIdPhotos(now: Date = new Date()): Promise<numb
       const stale = f.status === 'submitted' && f.submitted_at && now.getTime() - Date.parse(f.submitted_at) > SUBMITTED_GRACE_MS;
       // The desk still needs the cloud copy to check a filled form on the phone.
       if (f.status === 'submitted' && !stale) continue;
+      const since = Date.parse(f.applied_at || f.submitted_at || '') || now.getTime();
+      const tooOld = now.getTime() - since >= CLOUD_MAX_MS;
       if (paths.length > 0 && !finished) {
-        const blobs: Blob[] = [];
-        for (const p of paths) {
-          const res = await supabase.storage.from(BUCKET).download(p);
-          if (res.error || !res.data) throw new Error(`download ${p}: ${res.error?.message}`);
-          blobs.push(res.data);
+        if (!savedForms().has(f.id)) {
+          const blobs: Blob[] = [];
+          for (const p of paths) {
+            const res = await supabase.storage.from(BUCKET).download(p);
+            if (res.error || !res.data) throw new Error(`download ${p}: ${res.error?.message}`);
+            blobs.push(res.data);
+          }
+          if (attach(f.booking_id, await combine(blobs))) {
+            markSaved(f.id);
+            done++;
+          } else if (!tooOld) {
+            // The booking has not reached this computer yet: try again next round.
+            continue;
+          }
         }
-        // The booking has not reached this computer yet: try again next round.
-        if (!attach(f.booking_id, await combine(blobs))) continue;
+        // Keep the cloud copy while the guest is still here.
+        if (stayOpen(f.booking_id) && !tooOld) continue;
       }
       if (paths.length > 0) {
         const rm = await supabase.storage.from(BUCKET).remove(paths);
         if (rm.error) throw new Error(`delete: ${rm.error.message}`);
       }
       await supabase.from('guest_forms').update({ photos_archived_at: new Date().toISOString() }).eq('id', f.id);
-      done++;
     }
-    if (done) console.log(`[GuestID] Archived ${done} guest form(s) on this computer.`);
+    if (done) console.log(`[GuestID] Saved ${done} guest ID photo(s) on this computer.`);
   } catch (err) {
     console.warn('[GuestID] archive error:', err);
   } finally {

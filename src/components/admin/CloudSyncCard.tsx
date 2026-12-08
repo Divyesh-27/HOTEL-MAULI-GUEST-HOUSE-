@@ -161,7 +161,7 @@ const CloudSyncCard = () => {
             <span>
               <span className="font-semibold">Save guest ID photos on this computer</span>
               <span className="block text-muted-foreground">
-                Tick this on the lodge computer only. ID photos guests send through the phone's form link are saved to their booking here and deleted from the cloud.
+                Tick this on the lodge computer only. ID photos guests send through the phone's form link are saved to their booking here; the cloud copy is deleted once the guest checks out.
               </span>
             </span>
           </label>
