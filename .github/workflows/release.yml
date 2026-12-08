@@ -3,8 +3,13 @@
 # electron-updater. To ship: bump the version (package.json and
 # src/constants/version.ts) and push.
 #
-# Needs one repository secret: DESKTOP_ENV = contents of the local .env
-# (Supabase URL + publishable key). GITHUB_TOKEN publishes the release.
+# The installer is published to the public repo Divyesh-27/lodge-manager-releases
+# (tag v<version>, no notes), so this code repo can be private; installed
+# desktops update from there (package.json build.publish).
+#
+# Needs two repository secrets: DESKTOP_ENV = contents of the local .env
+# (Supabase URL + publishable key), and RELEASES_TOKEN = fine-grained token
+# with Contents read/write on lodge-manager-releases.
 
 name: Release desktop
 
@@ -25,7 +30,8 @@ jobs:
   release:
     runs-on: windows-latest
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      RELEASES_REPO: Divyesh-27/lodge-manager-releases
     steps:
       - uses: actions/checkout@v4
 
@@ -33,9 +39,13 @@ jobs:
         id: v
         shell: bash
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Secret RELEASES_TOKEN is not set."
+            exit 1
+          fi
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if gh release view "v$VERSION" >/dev/null 2>&1; then
+          if gh release view "v$VERSION" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
             echo "v$VERSION is already released; nothing to do."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
@@ -67,3 +77,18 @@ jobs:
           npm ci --no-audit --no-fund
           npm run electron:publish
           rm -f .env
+
+      # Bridge for desktops still on 1.16.0 or older, which look for updates
+      # in this repo. Only while this repo is public. No notes.
+      - name: Copy to this repo while it is public
+        if: steps.v.outputs.skip != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=${{ steps.v.outputs.version }}
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" != "false" ]; then
+            echo "This repo is private; no bridge release needed."
+            exit 0
+          fi
+          gh release create "v$V" release/*.exe release/*.blockmap release/latest.yml --title "$V" --notes "" --target "$GITHUB_SHA"
