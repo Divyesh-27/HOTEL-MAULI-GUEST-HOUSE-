@@ -5,6 +5,7 @@ import { isSupabaseAvailable, getCloudSession } from '@/lib/supabaseBridge';
 import { signIn, forgetDevice } from '@/lib/cloudAuth';
 import { getQueueSize, triggerSyncNow } from '@/lib/syncEngine';
 import { subscribeToRealtime, unsubscribeFromRealtime } from '@/lib/realtimeSync';
+import { isIdPhotoKeeper, setIdPhotoKeeper } from '@/lib/guestIdPhotos';
 import { queueAllLocalData, markInitialUploadDone, runInitialUploadIfNeeded, UploadSummary } from '@/lib/cloudInitialUpload';
 
 const inputClass =
@@ -25,6 +26,7 @@ const CloudSyncCard = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState<'signin' | 'upload' | 'signout' | null>(null);
+  const [keepIds, setKeepIds] = useState(isIdPhotoKeeper);
 
   const refresh = useCallback(async () => {
     const session = configured ? await getCloudSession() : null;
@@ -146,6 +148,23 @@ const CloudSyncCard = () => {
           >
             <LogOut className="w-4 h-4" /> Sign out of cloud
           </button>
+          <label className="basis-full flex items-start gap-2 text-sm text-foreground cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={keepIds}
+              onChange={(e) => {
+                setIdPhotoKeeper(e.target.checked);
+                setKeepIds(e.target.checked);
+              }}
+            />
+            <span>
+              <span className="font-semibold">Save guest ID photos on this computer</span>
+              <span className="block text-muted-foreground">
+                Tick this on the lodge computer only. ID photos guests send through the phone's form link are saved to their booking here and deleted from the cloud.
+              </span>
+            </span>
+          </label>
         </div>
       ) : (
         <form onSubmit={handleSignIn} className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">

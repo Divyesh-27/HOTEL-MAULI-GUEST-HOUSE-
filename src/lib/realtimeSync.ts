@@ -12,6 +12,7 @@
  * and are ignored, so applying a change never queues it again.
  */
 import { getDesktopDeviceId } from '@/lib/deviceId';
+import { startGuestIdPhotoArchive } from '@/lib/guestIdPhotos';
 import {
   adjustmentFromRow,
   advanceFromRow,
@@ -301,6 +302,7 @@ export function subscribeToRealtime() {
         // this computer's whole staff list once, so phones see them.
         void uploadAllStaffOnce();
         purgeLocalDeletedBin();
+        startGuestIdPhotoArchive();
       }
     });
 }
