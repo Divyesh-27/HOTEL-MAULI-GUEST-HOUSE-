@@ -23,7 +23,7 @@ import {
   staffRoleFromRow,
 } from '@/lib/staffRows';
 import { supabase, isSupabaseAvailable, hasCloudSession } from '@/lib/supabaseBridge';
-import { useStore } from '@/store/useStore';
+import { useStore, type DeletedHistoryRecord } from '@/store/useStore';
 import { logSyncConflict } from '@/lib/syncEngine';
 import {
   pushBookingToCloud, pushHistoryToCloud, pushRoomStatusToCloud, deleteRoomStatusFromCloud, pushRevenueForRecord, uploadAllStaffOnce,
@@ -68,9 +68,13 @@ export function subscribeToRealtime() {
       if (eventType === 'DELETE') {
         const deletedId = oldRow?.id || oldRow?.local_id;
         if (!deletedId) return;
-        // Only active bookings follow a cloud delete; past bills stay on the desktop.
+        // Active bookings follow a cloud delete. Past bills stay, unless the
+        // bill was in the 30-day Deleted bin: then it is gone for good.
         if (state.bookings.some(b => b.id === deletedId)) {
           useStore.setState({ bookings: state.bookings.filter(b => b.id !== deletedId) });
+        }
+        if ((state.deletedHistory || []).some(d => d.id === deletedId)) {
+          useStore.setState({ deletedHistory: state.deletedHistory.filter(d => d.id !== deletedId) });
         }
         return;
       }
@@ -296,6 +300,7 @@ export function subscribeToRealtime() {
         // Staff added before staff sync existed never reached the cloud: send
         // this computer's whole staff list once, so phones see them.
         void uploadAllStaffOnce();
+        purgeLocalDeletedBin();
       }
     });
 }
@@ -411,6 +416,34 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
   // Cancelled on a phone, or by the cloud's rule for reservations never
   // checked in. Leaves the active list (frees the room, out of revenue) but is
   // kept so a phone can restore it. Never pushed back: the cloud is right.
+  // A bill deleted on a phone: into the 30-day Deleted bin, out of History
+  // and revenue on this computer too. Never sent back.
+  if (row.status === 'DELETED') {
+    if (!existingHistory) return;
+    const record: DeletedHistoryRecord = { ...existingHistory, deletedAt: row.deleted_at || new Date().toISOString() };
+    useStore.setState(s => ({
+      history: s.history.filter(h => h.id !== row.id),
+      deletedHistory: [record, ...(s.deletedHistory || []).filter(d => d.id !== row.id)],
+    }));
+    setTimeout(() => pushRevenueForRecord(record), 100);
+    toast.info(`Bill deleted from the phone: ${record.guestName || 'Guest'}. Restorable for 30 days.`);
+    return;
+  }
+  // Restored from the Deleted bin: back into History and revenue.
+  const existingDeleted = (state.deletedHistory || []).find(d => d.id === row.id);
+  if (existingDeleted && row.status === 'COMPLETED') {
+    const { deletedAt: _at, ...bill } = existingDeleted;
+    const fields = bookingFieldsFromRow(row);
+    const record: HistoryRecord = { ...bill, ...fields, isReservation: false, checkoutDate: fields.checkoutDate || bill.checkoutDate, finalAmount: fields.finalAmount ?? bill.finalAmount, totalPaid: fields.totalPaid ?? bill.totalPaid };
+    useStore.setState(s => ({
+      history: [record, ...s.history.filter(h => h.id !== row.id)],
+      deletedHistory: (s.deletedHistory || []).filter(d => d.id !== row.id),
+    }));
+    setTimeout(() => pushRevenueForRecord(record), 100);
+    toast.info(`Bill restored from the phone: ${record.guestName || 'Guest'}.`);
+    return;
+  }
+
   if (row.status === 'CANCELLED') {
     if (existingHistory) return; // a checked-out bill is never cancelled
     const base = existingBooking || existingCancelled || newBookingDefaults(row.id);
@@ -500,6 +533,14 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
   }));
   if (existingCancelled) toast.info(`Booking restored: ${booking.guestName}.`);
   else if (!existingBooking) toast.info(`New booking from phone: ${booking.guestName}.`);
+}
+
+/** Bills in the Deleted bin for more than 30 days are gone for good (the cloud purges them too). */
+export function purgeLocalDeletedBin(now: Date = new Date()) {
+  const cutoff = now.getTime() - 30 * 86_400_000;
+  const bin = useStore.getState().deletedHistory || [];
+  const keep = bin.filter(d => timeOf(d.deletedAt) >= cutoff);
+  if (keep.length !== bin.length) useStore.setState({ deletedHistory: keep });
 }
 
 /** Stores a cloud row's locked-in rates as this booking's rate snapshot. */

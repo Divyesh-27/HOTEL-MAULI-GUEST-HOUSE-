@@ -137,6 +137,7 @@ interface BillCounter {
 }
 
 export type CancelledBooking = Booking & { cancelledAt?: string; cancelReason?: string };
+export type DeletedHistoryRecord = HistoryRecord & { deletedAt: string };
 
 interface StoreState {
   // Auth
@@ -154,6 +155,11 @@ interface StoreState {
    * comes back as a booking. Not counted in revenue or room availability.
    */
   cancelledBookings: CancelledBooking[];
+  /**
+   * Bills deleted on a phone: out of History and revenue, restorable for 30
+   * days, then removed for good (the cloud purges them; so does this list).
+   */
+  deletedHistory: DeletedHistoryRecord[];
   roomStatus: RoomStatus;
   staff: Staff[];
   staffLogs: StaffLog[];
@@ -416,6 +422,7 @@ export const useStore = create<StoreState>()(
       bookings: [],
       history: [],
       cancelledBookings: [],
+      deletedHistory: [],
       roomStatus: {},
       staff: [],
       staffLogs: [],
@@ -2204,6 +2211,7 @@ export const useStore = create<StoreState>()(
         bookings: state.bookings,
         history: state.history,
         cancelledBookings: state.cancelledBookings,
+        deletedHistory: state.deletedHistory,
         roomStatus: state.roomStatus,
         staff: state.staff,
         staffLogs: state.staffLogs,
