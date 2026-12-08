@@ -16,7 +16,7 @@ import { createEmptyDraft, createEmptyRegistrationForm, hasDraftContent, Registr
 
 import { useShallow } from 'zustand/react/shallow';
 import { NumberInput } from '@/components/ui/number-input';
-import { buildRateSnapshot, getActiveRateMode, getRoomRateForMode } from '@/utils/rateModeUtils';
+import { buildNightRates, buildRateSnapshot, getActiveRateMode, getBookingRoomTotal, getRoomRateForMode } from '@/utils/rateModeUtils';
 
 /** Snapshot mode id for hand-typed rates; the phone app uses the same id. */
 const CUSTOM_RATE_MODE_ID = 'custom';
@@ -71,10 +71,16 @@ const Registration = () => {
     return best ? best.rate : null;
   };
   /** The rates locked into the booking: the picked season, with typed rates on top. */
-  const buildBookingSnapshot = (roomNos: string[]): BookingRateSnapshot => {
+  const rateRules = useStore(state => state.rateRules);
+  const buildBookingSnapshot = (roomNos: string[], checkIn: string, days: number): BookingRateSnapshot => {
     const base = buildRateSnapshot(roomNos, regMode, { rooms, rateModes, activeRateModeId, roomModeRates });
     const typed = roomNos.filter(r => customRates[r] > 0 && customRates[r] !== base.rates[r]);
-    if (typed.length === 0) return base;
+    if (typed.length === 0) {
+      // Weekend and rate-period prices apply when the desk keeps the season in use.
+      if (regMode.id !== activeRateMode.id) return base;
+      const nights = buildNightRates(roomNos, checkIn, days, base.rates, base.modeId, rateRules, { rooms, rateModes, roomModeRates });
+      return Object.keys(nights).length ? { ...base, nights } : base;
+    }
     const rates = { ...base.rates };
     for (const r of typed) rates[r] = customRates[r];
     return { modeId: CUSTOM_RATE_MODE_ID, modeName: 'Custom', rates, created_at: new Date().toISOString() };
@@ -396,7 +402,8 @@ const Registration = () => {
       source: 'desktop',
     };
 
-    addBooking(booking, buildBookingSnapshot(selectedRooms));
+    const lockedSnapshot = buildBookingSnapshot(selectedRooms, booking.checkIn, booking.days || 1);
+    addBooking(booking, lockedSnapshot);
     setCustomRates({});
     
     // Immediately push to cloud
@@ -407,7 +414,8 @@ const Registration = () => {
     
     // Print Advance Receipt (RESTORED CALL)
     if (formData.advance > 0 && advancePayments.length > 0) {
-      const roomTotal = getTotalRate() * formData.days;
+      // Weekend / rate-period nights are summed night by night.
+      const roomTotal = getBookingRoomTotal(booking.id, selectedRooms, booking.checkIn, formData.days, { rooms, bookingRateSnapshots: { [booking.id]: lockedSnapshot } });
       
       printAdvanceReceipt({
         guestName: trimmedGuestName,

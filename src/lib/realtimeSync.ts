@@ -191,6 +191,9 @@ export function subscribeToRealtime() {
       }
       applyRateModeRow(payload.new as Record<string, any>);
     })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'rate_rules' }, (payload) => {
+      if (payload.eventType !== 'DELETE') applyRateRuleRow(payload.new as Record<string, any>);
+    })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'room_mode_rates' }, (payload) => {
       if (payload.eventType === 'DELETE') {
         const id = String((payload.old as Record<string, any>)?.id ?? '');
@@ -546,6 +549,40 @@ export function purgeLocalDeletedBin(now: Date = new Date()) {
 }
 
 /** Stores a cloud row's locked-in rates as this booking's rate snapshot. */
+function nightsFromRow(v: any): Record<string, Record<string, number>> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out: Record<string, Record<string, number>> = {};
+  for (const [day, rooms] of Object.entries(v)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !rooms || typeof rooms !== 'object') continue;
+    for (const [roomNo, rate] of Object.entries(rooms as Record<string, any>)) {
+      const n = Number(rate);
+      if (Number.isFinite(n) && n > 0) (out[day] ||= {})[roomNo] = n;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Apply a rate_rules row (weekend or rate period) from the cloud. */
+export function applyRateRuleRow(row: Record<string, any> | undefined) {
+  if (!row?.id || isOwnEcho(row)) return;
+  const rules = useStore.getState().rateRules || [];
+  const rest = rules.filter(r => r.id !== row.id);
+  if (row.deleted_at) {
+    useStore.setState({ rateRules: rest });
+    return;
+  }
+  const rule = {
+    id: String(row.id),
+    kind: row.kind === 'weekend' ? 'weekend' as const : 'period' as const,
+    name: row.name || undefined,
+    modeId: String(row.mode_id),
+    startDate: row.start_date || undefined,
+    endDate: row.end_date || undefined,
+    isActive: row.is_active !== false,
+  };
+  useStore.setState({ rateRules: [...rest, rule] });
+}
+
 function applyRateSnapshotFromRow(row: Record<string, any>) {
   const rates = row.room_rates;
   if (!rates || typeof rates !== 'object' || Array.isArray(rates) || Object.keys(rates).length === 0) return;
@@ -554,6 +591,7 @@ function applyRateSnapshotFromRow(row: Record<string, any>) {
     modeName: String(row.rate_mode_name || row.rate_mode || 'Normal'),
     rates: Object.fromEntries(Object.entries(rates).map(([k, v]) => [k, Number(v) || 0])),
     created_at: row.created_at || row.updated_at || new Date().toISOString(),
+    ...(nightsFromRow(row.room_night_rates) ? { nights: nightsFromRow(row.room_night_rates)! } : {}),
   };
   useStore.setState(s => ({ bookingRateSnapshots: { ...(s.bookingRateSnapshots || {}), [row.id]: snap } }));
 }
@@ -680,6 +718,7 @@ function onStaffChange(table: StaffTable) {
 
 const LAST_CATCH_UP_KEY = 'cloud_last_catch_up_at';
 const STAFF_CATCH_UP_KEY = 'cloud_last_staff_catch_up_at';
+const RULES_CATCH_UP_KEY = 'cloud_last_rate_rules_catch_up_at';
 /** Everything not written by this computer (phones, the cloud, the other desktop). */
 const notThisDevice = () => `device.is.null,device.neq.${getDesktopDeviceId()}`;
 
@@ -708,11 +747,12 @@ async function runCatchUp() {
   // everything, so phone changes made before this version are not skipped.
   const staffSince = localStorage.getItem(STAFF_CATCH_UP_KEY) || '1970-01-01T00:00:00Z';
   try {
-    const [statuses, bookings, modes, modeRates] = await Promise.all([
+    const [statuses, bookings, modes, modeRates, rateRules] = await Promise.all([
       supabase.from('room_statuses').select('*').or(notThisDevice()).gt('updated_at', since),
       supabase.from('bookings').select('*').or(notThisDevice()).gt('updated_at', since).order('updated_at'),
       supabase.from('rate_modes').select('*').or(notThisDevice()).gt('updated_at', staffSince).order('updated_at'),
       supabase.from('room_mode_rates').select('*').or(notThisDevice()).gt('updated_at', staffSince),
+      supabase.from('rate_rules').select('*').or(notThisDevice()).gt('updated_at', localStorage.getItem(RULES_CATCH_UP_KEY) || '1970-01-01T00:00:00Z').order('updated_at'),
     ]);
     if (statuses.error || bookings.error) {
       console.warn('[Realtime] Catch-up failed:', statuses.error?.message || bookings.error?.message);
@@ -723,6 +763,10 @@ async function runCatchUp() {
     // Seasons are optional tables: a failure there must not block bookings.
     if (!modes.error) (modes.data || []).forEach(applyRateModeRow);
     if (!modeRates.error) (modeRates.data || []).forEach(applyRoomModeRateRow);
+    if (!rateRules.error) {
+      (rateRules.data || []).forEach(applyRateRuleRow);
+      localStorage.setItem(RULES_CATCH_UP_KEY, startedAt);
+    }
     const staff = await Promise.all(
       STAFF_TABLES.map(t => supabase!.from(t).select('*').or(notThisDevice()).gt('updated_at', staffSince).order('updated_at')),
     );

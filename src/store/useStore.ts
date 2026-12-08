@@ -6,7 +6,7 @@ import {
   DEFAULT_AC_TO_NON_AC_DISCOUNT_RATES, RoomHold,
   StaffRole, Shift, Employee, AttendanceRecord, SalaryAdvance, BorrowRecord, SalaryPayment,
   SalaryDeductionLedgerItem, SalaryAdjustment, SalaryAuditEntry,
-  RateMode, RoomModeRates, BookingRateSnapshot, RegistrationPrefill
+  RateMode, RoomModeRates, BookingRateSnapshot, RegistrationPrefill, RateRule
 } from '@/types';
 import {
   NORMAL_RATE_MODE_ID, DEFAULT_RATE_MODES, getActiveRateMode, buildRateSnapshot
@@ -37,6 +37,7 @@ import {
   pushAppRoleToCloud,
   deleteAppRoleFromCloud,
   pushRateModeToCloud,
+  pushRateRuleToCloud,
   deleteRateModeFromCloud,
   pushRoomModeRateToCloud,
   deleteRoomModeRateFromCloud,
@@ -173,6 +174,8 @@ interface StoreState {
   rateModes: RateMode[];
   activeRateModeId: string;
   roomModeRates: RoomModeRates;
+  /** Weekend and rate-period pricing (8 Dec 2026). */
+  rateRules: RateRule[];
   bookingRateSnapshots: Record<string, BookingRateSnapshot>;
   appUsers: AppUser[];
   appRoles: AppRole[];
@@ -360,6 +363,8 @@ interface StoreState {
   setActiveRateMode: (id: string) => void;
   /** Set (number) or clear (null = inherit Normal) rates of one non-Normal mode. */
   setRoomModeRates: (modeId: string, rates: Record<string, number | null>) => void;
+  saveRateRule: (rule: RateRule) => { success: boolean; error?: string };
+  deleteRateRule: (id: string) => void;
   addCustomBedType: (type: string) => void;
   removeCustomBedType: (type: string) => void;
   addCustomCategory: (category: string) => void;
@@ -418,6 +423,7 @@ export const useStore = create<StoreState>()(
       rateModes: DEFAULT_RATE_MODES,
       activeRateModeId: NORMAL_RATE_MODE_ID,
       roomModeRates: {},
+      rateRules: [],
       bookingRateSnapshots: {},
       bookings: [],
       history: [],
@@ -1888,6 +1894,24 @@ export const useStore = create<StoreState>()(
         if (newMode) pushRateModeToCloud(newMode, true, modes.indexOf(newMode));
       },
 
+      saveRateRule: (rule) => {
+        if (rule.kind === 'period') {
+          if (!rule.startDate || !rule.endDate) return { success: false, error: 'Pick the first and last night.' };
+          if (rule.endDate < rule.startDate) return { success: false, error: 'The last night is before the first night.' };
+        }
+        const rules = get().rateRules || [];
+        const exists = rules.some((r) => r.id === rule.id);
+        set({ rateRules: exists ? rules.map((r) => (r.id === rule.id ? rule : r)) : [...rules, rule] });
+        pushRateRuleToCloud(rule);
+        return { success: true };
+      },
+
+      deleteRateRule: (id) => {
+        const rule = (get().rateRules || []).find((r) => r.id === id);
+        set({ rateRules: (get().rateRules || []).filter((r) => r.id !== id) });
+        if (rule) pushRateRuleToCloud(rule, true);
+      },
+
       setRoomModeRates: (modeId, rates) => set((state) => {
         if (modeId === NORMAL_RATE_MODE_ID) return state;
         const next = { ...((state.roomModeRates || {})[modeId] || {}) };
@@ -2207,6 +2231,7 @@ export const useStore = create<StoreState>()(
         rateModes: state.rateModes,
         activeRateModeId: state.activeRateModeId,
         roomModeRates: state.roomModeRates,
+        rateRules: state.rateRules,
         bookingRateSnapshots: state.bookingRateSnapshots,
         bookings: state.bookings,
         history: state.history,

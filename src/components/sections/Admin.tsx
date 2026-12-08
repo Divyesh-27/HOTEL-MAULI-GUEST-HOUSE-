@@ -10,6 +10,7 @@ import { APP_VERSION } from '@/constants/version';
 import { useShallow } from 'zustand/react/shallow';
 import { NumberInput } from '@/components/ui/number-input';
 import { AdminRateModesTab } from './AdminRateModesTab';
+import { AdminRateRules } from './AdminRateRules';
 import CloudSyncCard from '@/components/admin/CloudSyncCard';
 import AppearanceCard from '@/components/admin/AppearanceCard';
 import ResetCodeCard from '@/components/admin/ResetCodeCard';
@@ -1133,7 +1134,12 @@ const Admin = () => {
       )}
 
       {/* --- TAB: SEASON RATE MODES --- */}
-      {activeTab === 'rates' && <AdminRateModesTab />}
+      {activeTab === 'rates' && (
+        <div className="space-y-6">
+          <AdminRateModesTab />
+          <AdminRateRules />
+        </div>
+      )}
 
       {/* --- TAB 4: USERS & ROLES --- */}
       {activeTab === 'users' && (

@@ -83,6 +83,7 @@ export async function pushBookingToCloud(booking: Booking) {
       days: booking.days,
       room_nos: booking.roomNos,
       room_rates: snap?.rates || null,
+      room_night_rates: snap?.nights && Object.keys(snap.nights).length ? snap.nights : null,
       rate_mode: snap?.modeId || null,
       rate_mode_name: snap?.modeName || null,
       created_by: 'desktop',
@@ -147,6 +148,7 @@ export async function pushHistoryToCloud(record: HistoryRecord) {
       days: record.days,
       room_nos: record.roomNos,
       room_rates: snap?.rates || null,
+      room_night_rates: snap?.nights && Object.keys(snap.nights).length ? snap.nights : null,
       rate_mode: snap?.modeId || null,
       rate_mode_name: snap?.modeName || null,
       created_by: 'desktop',
@@ -375,6 +377,26 @@ export async function deleteRoomModeRateFromCloud(modeId: string, roomNo: string
     enqueueSync('room_mode_rates', `${modeId}:${roomNo}`, 'DELETE');
   } catch (err) {
     console.error('[SyncActions] deleteRoomModeRateFromCloud error:', err);
+  }
+}
+
+export async function pushRateRuleToCloud(rule: import('@/types').RateRule, deleted = false) {
+  try {
+    const now = new Date().toISOString();
+    enqueueSync('rate_rules', rule.id, 'UPSERT', {
+      id: rule.id,
+      kind: rule.kind,
+      name: rule.name || null,
+      mode_id: rule.modeId,
+      start_date: rule.kind === 'period' ? rule.startDate || null : null,
+      end_date: rule.kind === 'period' ? rule.endDate || null : null,
+      is_active: deleted ? false : rule.isActive,
+      deleted_at: deleted ? now : null,
+      updated_at: now,
+      source: 'desktop',
+    });
+  } catch (err) {
+    console.error('[SyncActions] pushRateRuleToCloud error:', err);
   }
 }
 

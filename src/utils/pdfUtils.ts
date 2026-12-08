@@ -3,7 +3,7 @@ import html2canvas from 'html2canvas';
 import mauliLogo from '@/assets/mauli-logo.png';
 import { getHotelGSTIN, calculateAccommodationGST } from '@/utils/gstUtils';
 import { useStore } from '@/store/useStore';
-import { getBookingDailyRate } from '@/utils/rateModeUtils';
+import { getBookingStayDailyRate } from '@/utils/rateModeUtils';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '@/utils/dateUtils';
 
 export const downloadInvoicePDF = async (elementOrId: string | HTMLElement, filename: string) => {
@@ -71,7 +71,7 @@ export const generateRecordInvoiceHTML = (record: any): string => {
   let dailyRoomRate = 0;
   try {
     const { rooms, bookingRateSnapshots } = useStore.getState();
-    dailyRoomRate = getBookingDailyRate(record.id, record.roomNos || [], { rooms: rooms || [], bookingRateSnapshots });
+    dailyRoomRate = getBookingStayDailyRate(record.id, record.roomNos || [], record.checkIn, record.days || 1, { rooms: rooms || [], bookingRateSnapshots });
   } catch {
     dailyRoomRate = 0;
   }

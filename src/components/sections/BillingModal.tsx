@@ -9,7 +9,7 @@ import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '@/utils/dateUtils';
 
 import { useShallow } from 'zustand/react/shallow';
 import { NumberInput } from '@/components/ui/number-input';
-import { getBookingDailyRate } from '@/utils/rateModeUtils';
+import { getBookingStayDailyRate } from '@/utils/rateModeUtils';
 
 interface BillingModalProps {
   booking: Booking | HistoryRecord;
@@ -81,8 +81,9 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
 
   // --- CALCULATION LOGIC ---
   // Uses the per-night rates locked in when the booking was created, so later
-  // rate or season-mode changes never alter this bill.
-  const dailyRent = getBookingDailyRate(booking.id, booking.roomNos, { rooms, bookingRateSnapshots });
+  // rate or season-mode changes never alter this bill. Weekend and rate-period
+  // nights (if any) are summed and spread evenly over the nights.
+  const dailyRent = getBookingStayDailyRate(booking.id, booking.roomNos, booking.checkIn, days, { rooms, bookingRateSnapshots });
   
   const originalRoomTotal = dailyRent * days;
   const netRoomTotal = Math.max(0, originalRoomTotal - booking.discount);
