@@ -257,8 +257,8 @@ async function executeMediaUpload(op: SyncOperation): Promise<{ success: boolean
   if (!op.payload) return { success: false, error: 'No payload' };
 
   const { bucket, filePath, base64, bookingId, field } = op.payload;
-  // ID proofs stay local only: drop any such op left over from older versions.
-  if (bucket === 'identity-proofs') return { success: true };
+  // ID proofs and signatures stay local only: drop any such op left over from older versions.
+  if (bucket === 'identity-proofs' || bucket === 'digital-signatures') return { success: true };
   const url = await uploadMediaToCloud(bucket, filePath, base64);
 
   if (url) {

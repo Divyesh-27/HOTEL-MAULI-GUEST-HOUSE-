@@ -26,8 +26,10 @@ const httpUrlOrNull = (v?: string | null): string | null =>
  */
 export async function uploadBase64ToStorage(bucket: string, path: string, base64: string): Promise<string | null> {
   if (!base64) return null;
-  // Aadhaar / ID proof images stay on this computer only: never uploaded or queued.
-  if (bucket === 'identity-proofs') return null;
+  // Aadhaar / ID proof images and guest signatures stay on this computer only:
+  // never uploaded or queued (the booking keeps them as identityProof /
+  // digitalSignature locally).
+  if (bucket === 'identity-proofs' || bucket === 'digital-signatures') return null;
   if (!base64.startsWith('data:')) return base64; // Already a URL
 
   // Try quick direct upload if network is up
