@@ -13,7 +13,7 @@ import {
 } from '@/utils/rateModeUtils';
 import { generateUUID } from '@/lib/uuid';
 import type { RegistrationDraft } from '@/utils/registrationDraft';
-import { getRoomStatusOnDate, normalizeToDayStr, getCheckoutDayStr } from '@/utils/availabilityUtils';
+import { getRoomStatusNow, normalizeToDayStr, getCheckoutDayStr } from '@/utils/availabilityUtils';
 import { toLocalDateString } from '@/utils/dateUtils';
 import { generateEmployeeCycles, generateSlipNumber, formatDDMMYYYY, attendanceWeight, PAY_BASIS_DAYS, AttendanceMark, findRecordBeforeDate } from '@/utils/salaryCycleUtils';
 import {
@@ -2195,7 +2195,7 @@ export const useStore = create<StoreState>()(
         const { rooms, bookings, roomStatus } = get();
         const today = new Date();
         return rooms
-          .filter((r) => getRoomStatusOnDate(r.roomNo, today, bookings, roomStatus) === 'occupied')
+          .filter((r) => getRoomStatusNow(r.roomNo, bookings, roomStatus, today) === 'occupied')
           .map((r) => r.roomNo);
       },
       
@@ -2203,7 +2203,7 @@ export const useStore = create<StoreState>()(
         const { rooms, bookings, roomStatus } = get();
         const today = new Date();
         return rooms
-          .filter((r) => getRoomStatusOnDate(r.roomNo, today, bookings, roomStatus) === 'reserved')
+          .filter((r) => getRoomStatusNow(r.roomNo, bookings, roomStatus, today) === 'reserved')
           .map((r) => r.roomNo);
       },
       
@@ -2211,13 +2211,13 @@ export const useStore = create<StoreState>()(
         const { rooms, bookings, roomStatus } = get();
         const today = new Date();
         return rooms.filter(
-          (r) => getRoomStatusOnDate(r.roomNo, today, bookings, roomStatus) === 'available'
+          (r) => getRoomStatusNow(r.roomNo, bookings, roomStatus, today) === 'available'
         );
       },
       
       getRoomStatus: (roomNo) => {
         const { bookings, roomStatus } = get();
-        return getRoomStatusOnDate(roomNo, new Date(), bookings, roomStatus);
+        return getRoomStatusNow(roomNo, bookings, roomStatus);
       },
     }),
     {
