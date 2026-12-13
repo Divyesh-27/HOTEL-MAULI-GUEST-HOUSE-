@@ -2534,13 +2534,20 @@ export const useStore = create<StoreState>()(
           }
 
           if (state.isAuthenticated) {
-            const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours expiry
+            // Stay signed in while the computer is in use (13 Dec 2026). The
+            // old rule asked for the password again on any start more than
+            // 24 h after the last sign-in, so every restart or auto-update on
+            // a new day logged the desk out. Now only 30 days without opening
+            // the app signs it out; each start renews the 30 days.
+            const IDLE_MAX_MS = 30 * 24 * 60 * 60 * 1000;
             const now = Date.now();
-            if (!state.lastLoginTime || (now - state.lastLoginTime > SESSION_MAX_AGE_MS)) {
-              console.warn('[Session] Session expired (over 24h) or missing timestamp, requiring re-login.');
+            if (!state.lastLoginTime || (now - state.lastLoginTime > IDLE_MAX_MS)) {
+              console.warn('[Session] Not opened for 30 days (or no timestamp), requiring sign-in.');
               state.isAuthenticated = false;
               state.currentUser = null;
               state.lastLoginTime = null;
+            } else {
+              state.lastLoginTime = now;
             }
           }
         }
