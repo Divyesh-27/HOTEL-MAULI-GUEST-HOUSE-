@@ -1,6 +1,6 @@
 import { confirmMissingDetails } from '@/utils/checkInReminder';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, CalendarDays, LogIn, Receipt, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CalendarDays, CalendarPlus, LogIn, Receipt, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '@/store/useStore';
@@ -46,7 +46,7 @@ const isFormField = (el: EventTarget | null) =>
 const isAnyModalOpen = () =>
   !!document.querySelector('[role="dialog"], [aria-modal="true"], .fixed.inset-0');
 
-type Selected = { booking: Booking | HistoryRecord; status: RoomDayStatus };
+type Selected = { booking: Booking | HistoryRecord; status: RoomDayStatus; roomNo?: string };
 
 const RoomCards = () => {
   const {
@@ -145,7 +145,7 @@ const RoomCards = () => {
 
   const handleCardClick = (room: Room, s: RoomDayStatus) => {
     if (s.state === 'reserved' || s.state === 'occupied') {
-      if (s.booking) setSelected({ booking: s.booking, status: s });
+      if (s.booking) setSelected({ booking: s.booking, status: s, roomNo: room.roomNo });
       return;
     }
     if (s.state === 'free' && s.cleaning && date === today) {
@@ -190,6 +190,27 @@ const RoomCards = () => {
         <button onClick={handleCheckIn} className="px-4 py-2 rounded font-bold shadow-sm text-white status-reserved hover:opacity-90 flex items-center gap-2">
           <LogIn className="w-4 h-4" /> Check In
         </button>
+      );
+    }
+    if (state === 'occupied' && selected.status.dueOut && date === today) {
+      // Still in after the checkout day: check out, or reserve the room for the next guest.
+      return (
+        <>
+          <button
+            onClick={() => {
+              const roomNo = selected.roomNo ?? selected.booking.roomNos[0];
+              setSelected(null);
+              setPrefilledRegistration({ roomNos: [roomNo], checkIn: `${date}T12:00`, isReservation: true, returnTo: 'room-cards' });
+              setSection('registration');
+            }}
+            className="px-4 py-2 rounded font-bold shadow-sm text-white status-reserved hover:opacity-90 flex items-center gap-2"
+          >
+            <CalendarPlus className="w-4 h-4" /> Reserve
+          </button>
+          <button onClick={handleBill} className="px-4 py-2 rounded font-bold shadow-sm text-white status-occupied hover:opacity-90 flex items-center gap-2">
+            <Receipt className="w-4 h-4" /> Bill / Checkout
+          </button>
+        </>
       );
     }
     if (state === 'occupied') {
@@ -443,9 +464,12 @@ const RoomCards = () => {
                       {booked && s.booking && (
                         <>
                           <p className="text-[11px] font-semibold text-foreground truncate w-full mt-1">{s.booking.guestName}</p>
-                          {s.dayIndex !== undefined && s.nights !== undefined && (
+                          {s.dueOut ? (
+                            <p className="text-xs font-bold text-amber-600 dark:text-amber-400">To be checked out</p>
+                          ) : s.dayIndex !== undefined && s.nights !== undefined && (
                             <p className="text-xs text-muted-foreground">Day {s.dayIndex} of {s.nights}</p>
                           )}
+                          {s.arriving && <p className="text-[10px] text-muted-foreground truncate w-full">Next: {s.arriving.guestName}</p>}
                         </>
                       )}
                       <span className={cn('text-[11px] text-white px-1.5 rounded mt-1 font-bold uppercase', STATUS_TOKEN[s.state])}>

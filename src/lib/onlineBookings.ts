@@ -336,15 +336,14 @@ export async function updateRequest(id: string, patch: Record<string, unknown>):
   return data as BookingRequestRow;
 }
 
-/** Deletes a cancelled, declined or expired request (its booking stays in History → Cancelled). */
+/** Deletes a request at any stage (the caller cancels its booking first, which stays in History → Cancelled). */
 export async function deleteRequest(req: BookingRequestRow): Promise<void> {
-  if (!['cancelled', 'declined', 'expired'].includes(req.status)) throw new Error('Only cancelled, declined or expired requests can be deleted.');
   if (!req.booking_id) {
     const ls = await client().storage.from('guest-id-photos').list(req.token);
     const paths = (ls.data ?? []).map((o) => `${req.token}/${o.name}`);
     if (paths.length) await client().storage.from('guest-id-photos').remove(paths);
   }
-  const { error } = await client().from('booking_requests').delete().eq('id', req.id).in('status', ['cancelled', 'declined', 'expired']);
+  const { error } = await client().from('booking_requests').delete().eq('id', req.id);
   if (error) throw new Error(friendly(error.message));
 }
 

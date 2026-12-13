@@ -185,7 +185,7 @@ const Calendar = () => {
                     const st: RoomDayStatus = seg.status;
                     const b = st.booking!;
                     const checkedOut = !!st.fromHistory;
-                    const bg = checkedOut || st.state === 'occupied' ? 'bg-status-occupied' : 'bg-status-reserved';
+                    const bg = st.dueOut ? 'bg-amber-500' : checkedOut || st.state === 'occupied' ? 'bg-status-occupied' : 'bg-status-reserved';
                     const nights = st.nights ?? 1;
                     return (
                       <button
@@ -224,6 +224,7 @@ const Calendar = () => {
           <Legend className="bg-status-occupied" label="Occupied" />
           <Legend className="bg-status-reserved" label="Reserved" />
           <Legend className="bg-status-occupied opacity-55" label="Checked out" />
+          <Legend className="bg-amber-500" label="To be checked out" />
           <Legend className="bg-status-maintenance opacity-60" label="Maintenance" />
           <Legend className="bg-status-cleaning/30" label="Cleaning" />
           <span className="flex items-center gap-1.5">

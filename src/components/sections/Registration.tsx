@@ -7,6 +7,7 @@ import { Booking, AdvancePayment, BookingRateSnapshot, DEFAULT_AC_TO_NON_AC_DISC
 import { cn } from '@/lib/utils';
 import { getAvailableRoomsForPeriod } from '@/utils/availabilityUtils';
 import { findFirstConflictDate, stayOverlapMessage } from '@/utils/roomDayStatus';
+import { guestStillIn, stillInMessage } from '@/utils/availabilityUtils';
 import { printAdvanceReceipt } from '@/utils/printAdvanceReceipt';
 import ImageCapture from '@/components/ui/ImageCapture'; 
 import { generateUUID } from '@/lib/uuid';
@@ -316,6 +317,14 @@ const Registration = () => {
       const conflictDay = findFirstConflictDate(roomNo, formData.checkIn, formData.days, bookings);
       if (conflictDay) {
         alert(stayOverlapMessage(roomNo, conflictDay));
+        return;
+      }
+    }
+    // A check-in can't go into a room whose last guest is still in (14 Dec 2026).
+    if (!formData.isReservation) {
+      const hit = guestStillIn(selectedRooms, bookings);
+      if (hit) {
+        alert(stillInMessage(hit));
         return;
       }
     }

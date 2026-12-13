@@ -7,6 +7,7 @@ import { NumberInput } from '@/components/ui/number-input';
 import { generateUUID } from '@/lib/uuid';
 import { buildRateSnapshot, getActiveRateMode, getBookingRoomTotal, buildNightRates } from '@/utils/rateModeUtils';
 import type { AdvancePayment, Booking } from '@/types';
+import { guestStillIn, stillInMessage } from '@/utils/availabilityUtils';
 import {
   applyFormToBooking,
   bookingFieldsFromRequest,
@@ -157,8 +158,15 @@ function Requests() {
   };
 
   const remove = async (r: BookingRequestRow) => {
-    if (!window.confirm(`Delete ${nameOf(r)}'s ${STATUS[r.status][0].toLowerCase()} request from the list? This can't be undone.${r.booking_id ? ' The booking stays in History → Cancelled.' : ''}`)) return;
+    const active = r.booking_id ? useStore.getState().bookings.find((b) => b.id === r.booking_id) : undefined;
+    const ask = active
+      ? `Delete ${nameOf(r)}'s request and cancel the booking for room ${active.roomNos.join(', ')}? The booking moves to History → Cancelled and the room is freed.`
+      : r.status === 'pending'
+        ? `Delete the link sent to ${nameOf(r)}? It stops working for the guest. This can't be undone.`
+        : `Delete ${nameOf(r)}'s request? This can't be undone.`;
+    if (!window.confirm(ask)) return;
     try {
+      if (active) useStore.getState().cancelBooking(active.id, 'Booking request deleted');
       await deleteRequest(r);
       setRows((list) => list.filter((x) => x.id !== r.id));
       if (openId === r.id) setOpenId(null);
@@ -221,8 +229,8 @@ function Requests() {
               </div>
               <div className={`text-xs ${STATUS[r.status][1]}`}>{STATUS[r.status][0]}</div>
             </button>
-            {DELETABLE.has(r.status) && (
-              <button type="button" title="Delete from list" onClick={() => void remove(r)} className="px-3 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors">
+            {true && (
+              <button type="button" title="Delete" onClick={() => void remove(r)} className="px-3 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors">
                 <Trash2 className="w-4 h-4" />
               </button>
             )}
@@ -234,8 +242,6 @@ function Requests() {
     </div>
   );
 }
-
-const DELETABLE = new Set<BookingRequestRow['status']>(['cancelled', 'declined', 'expired']);
 
 function RequestDetail({ req, hotel, onChange, onDelete }: { req: BookingRequestRow; hotel: string; onChange: (r: BookingRequestRow) => void; onDelete: () => void }) {
   const { rooms, bookings, roomStatus, rateModes, activeRateModeId, roomModeRates, rateRules, bookingRateSnapshots, getNextBillNumber, addBooking, addAdvancePayment, updateBooking, cancelBooking } = useStore(
@@ -554,25 +560,17 @@ function RequestDetail({ req, hotel, onChange, onDelete }: { req: BookingRequest
             <button type="button" disabled={busy || !(paid > 0)} onClick={() => void confirm()} className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-green-600 text-white font-bold disabled:opacity-50">
               <Check className="w-4 h-4" /> Advance received: confirm booking
             </button>
-            <button type="button" disabled={busy} onClick={() => void cancelReq('cancelled')} className="px-4 py-3 rounded-lg border border-border font-semibold text-destructive hover:bg-muted">
-              <X className="w-4 h-4 inline" /> Delete
+            <button type="button" disabled={busy} onClick={onDelete} className="px-4 py-3 rounded-lg border border-border font-semibold text-destructive hover:bg-muted">
+              <Trash2 className="w-4 h-4 inline" /> Delete
             </button>
           </div>
         </div>
       )}
 
-      {req.status === 'confirmed' && req.booking_id && bookings.some((x) => x.id === req.booking_id) && (
-        <div className={`${card} flex items-center gap-3`}>
-          <span className="text-sm text-muted-foreground flex-1">Confirmed. The booking is with the reservations (Room Cards, Calendar, Dashboard).</span>
-          <button type="button" disabled={busy} onClick={() => void cancelReq('cancelled')} className="px-4 py-2 rounded-lg border border-border font-semibold text-destructive hover:bg-muted">
-            <X className="w-4 h-4 inline" /> Delete booking
-          </button>
-        </div>
-      )}
 
-      {DELETABLE.has(req.status) && (
+      {req.status !== 'offered' && (
         <button type="button" onClick={onDelete} className="px-4 py-2 rounded-lg border border-border text-sm font-semibold text-destructive hover:bg-muted">
-          <Trash2 className="w-4 h-4 inline mr-1" /> Delete from list
+          <Trash2 className="w-4 h-4 inline mr-1" /> {req.status === 'pending' ? 'Delete this link' : req.status === 'confirmed' ? 'Delete request & booking' : 'Delete from list'}
         </button>
       )}
 
@@ -646,7 +644,11 @@ function GuestForms() {
     setBusy(true);
     try {
       updateBooking(applyFormToBooking(b, f.data));
-      if (checkIn && b.isReservation) convertReservationToCheckIn(b.id);
+      if (checkIn && b.isReservation) {
+        const hit = guestStillIn(b.roomNos, useStore.getState().bookings, b.id);
+        if (hit) throw new Error(`Details applied. ${stillInMessage(hit)}`);
+        convertReservationToCheckIn(b.id);
+      }
       await setGuestFormStatus(f.id, 'applied');
       toast.success(checkIn ? 'Details applied and guest checked in.' : 'Details applied.');
       void load();
