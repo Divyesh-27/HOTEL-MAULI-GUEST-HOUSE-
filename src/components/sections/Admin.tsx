@@ -11,6 +11,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { NumberInput } from '@/components/ui/number-input';
 import { AdminRateModesTab } from './AdminRateModesTab';
 import { AdminRateRules } from './AdminRateRules';
+import { PaymentQrAdmin } from '@/components/admin/PaymentQrAdmin';
 import CloudSyncCard from '@/components/admin/CloudSyncCard';
 import AppearanceCard from '@/components/admin/AppearanceCard';
 import ResetCodeCard from '@/components/admin/ResetCodeCard';
@@ -1138,6 +1139,7 @@ const Admin = () => {
         <div className="space-y-6">
           <AdminRateModesTab />
           <AdminRateRules />
+          <PaymentQrAdmin />
         </div>
       )}
 

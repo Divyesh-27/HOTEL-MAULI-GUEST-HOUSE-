@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { HistoryRecord } from '@/types';
-import { Search, Trash2, Eye, Printer, FileText, Edit2, Download } from 'lucide-react';
+import { Search, Trash2, Eye, Printer, FileText, Edit2, Download, MessageCircle } from 'lucide-react';
+import { toast } from 'sonner';
+import { sendBillOnWhatsApp } from '@/lib/whatsappBills';
 import GuestDetailsModal from '@/components/modals/GuestDetailsModal';
 import BillingModal from './BillingModal'; // Reuse BillingModal for re-printing
 import InvoicePreviewModal from '@/components/modals/InvoicePreviewModal';
@@ -217,6 +219,20 @@ const History = () => {
                           PDF
                         </button>
 
+                        <button
+                          onClick={async () => {
+                            try {
+                              await sendBillOnWhatsApp(record, useStore.getState().invoiceSettings?.hotel_name || '');
+                              toast.success('Bill link ready in WhatsApp. Press Send there.');
+                            } catch (e) {
+                              toast.error((e as Error).message);
+                            }
+                          }}
+                          className="p-2 rounded-lg hover:bg-green-500/10 text-green-600 transition-colors"
+                          title="Send bill on WhatsApp"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                        </button>
                         <button 
                           onClick={() => handleDelete(record.id)}
                           className="p-1.5 hover:bg-red-100 text-red-500 dark:text-red-400 dark:hover:bg-red-500/20 rounded transition-colors"

@@ -1,3 +1,4 @@
+import { PaymentQrButton } from '@/components/PaymentQrButton';
 import { useState, useEffect } from 'react';
 import { X, Printer, Plus } from 'lucide-react';
 import { useStore } from '@/store/useStore';
@@ -462,7 +463,10 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
             </button>
           ) : (
             <div className="mb-4 p-4 border border-primary/30 rounded bg-primary/5">
-              <h4 className="font-bold text-sm mb-3">Add Advance Payment</h4>
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="font-bold text-sm">Add Advance Payment</h4>
+                <PaymentQrButton />
+              </div>
               <div className="grid grid-cols-3 gap-2">
                 <NumberInput placeholder="Amount" value={newAdvance.amount || ''} step="any" onValueChange={(v) => setNewAdvance({ ...newAdvance, amount: v })} className="px-3 py-2 border rounded text-sm" />
                 <select value={newAdvance.payMode} onChange={(e) => setNewAdvance({ ...newAdvance, payMode: e.target.value as any })} className="px-3 py-2 border rounded text-sm">

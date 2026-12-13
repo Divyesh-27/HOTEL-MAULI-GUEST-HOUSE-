@@ -1,3 +1,4 @@
+import { PaymentQrButton } from '@/components/PaymentQrButton';
 import { useState, FormEvent, useRef, useEffect, useMemo } from 'react';
 import { UserCheck, X as XIcon } from 'lucide-react';
 import SignatureCanvas from 'react-signature-canvas';
@@ -1063,7 +1064,10 @@ const Registration = () => {
               />
             </div>
             <div>
-              <label className="block text-sm mb-1 font-bold text-foreground">Advance Mode</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-sm font-bold text-foreground">Advance Mode</label>
+                <PaymentQrButton />
+              </div>
               <select
                 id="reg-field-advancePayMode"
                 value={formData.advancePayMode}
