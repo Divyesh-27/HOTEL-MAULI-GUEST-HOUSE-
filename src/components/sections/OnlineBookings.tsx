@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ClipboardList, Globe, LogIn, RefreshCw, Send, X } from 'lucide-react';
+import { Check, ClipboardList, Globe, LogIn, RefreshCw, Send, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '@/store/useStore';
@@ -17,6 +17,7 @@ import {
   createGuestForm,
   createRequest,
   dateTimeLabel,
+  deleteRequest,
   FORM_FIELDS,
   formLink,
   formMessage,
@@ -155,6 +156,18 @@ function Requests() {
     }
   };
 
+  const remove = async (r: BookingRequestRow) => {
+    if (!window.confirm(`Delete ${nameOf(r)}'s ${STATUS[r.status][0].toLowerCase()} request from the list? This can't be undone.${r.booking_id ? ' The booking stays in History → Cancelled.' : ''}`)) return;
+    try {
+      await deleteRequest(r);
+      setRows((list) => list.filter((x) => x.id !== r.id));
+      if (openId === r.id) setOpenId(null);
+      toast.success('Request deleted.');
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
   const current = rows.find((r) => r.id === openId) ?? null;
   const needs = rows.filter((r) => r.status === 'submitted' || r.status === 'offered');
   const others = rows.filter((r) => !(r.status === 'submitted' || r.status === 'offered'));
@@ -187,11 +200,11 @@ function Requests() {
           </div>
           {rows.length === 0 && <p className="px-4 py-6 text-sm text-muted-foreground">No requests yet.</p>}
           {[...needs, ...others].map((r) => (
+            <div key={r.id} className={`group flex items-stretch border-b border-border last:border-b-0 ${openId === r.id ? 'bg-primary/10' : ''}`}>
             <button
-              key={r.id}
               type="button"
               onClick={() => setOpenId(r.id)}
-              className={`w-full text-left px-4 py-3 border-b border-border last:border-b-0 hover:bg-muted ${openId === r.id ? 'bg-primary/10' : ''}`}
+              className="flex-1 min-w-0 text-left px-4 py-3 hover:bg-muted"
             >
               <div className="font-semibold">
                 {nameOf(r)}
@@ -208,15 +221,23 @@ function Requests() {
               </div>
               <div className={`text-xs ${STATUS[r.status][1]}`}>{STATUS[r.status][0]}</div>
             </button>
+            {DELETABLE.has(r.status) && (
+              <button type="button" title="Delete from list" onClick={() => void remove(r)} className="px-3 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+            </div>
           ))}
         </div>
       </div>
-      <div>{current ? <RequestDetail key={current.id} req={current} hotel={hotel} onChange={upsert} /> : <div className={`${card} text-muted-foreground`}>Pick a request on the left.</div>}</div>
+      <div>{current ? <RequestDetail key={current.id} req={current} hotel={hotel} onChange={upsert} onDelete={() => void remove(current)} /> : <div className={`${card} text-muted-foreground`}>Pick a request on the left.</div>}</div>
     </div>
   );
 }
 
-function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel: string; onChange: (r: BookingRequestRow) => void }) {
+const DELETABLE = new Set<BookingRequestRow['status']>(['cancelled', 'declined', 'expired']);
+
+function RequestDetail({ req, hotel, onChange, onDelete }: { req: BookingRequestRow; hotel: string; onChange: (r: BookingRequestRow) => void; onDelete: () => void }) {
   const { rooms, bookings, roomStatus, rateModes, activeRateModeId, roomModeRates, rateRules, bookingRateSnapshots, getNextBillNumber, addBooking, addAdvancePayment, updateBooking, cancelBooking } = useStore(
     useShallow((s) => ({
       rooms: s.rooms,
@@ -547,6 +568,12 @@ function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel
             <X className="w-4 h-4 inline" /> Delete booking
           </button>
         </div>
+      )}
+
+      {DELETABLE.has(req.status) && (
+        <button type="button" onClick={onDelete} className="px-4 py-2 rounded-lg border border-border text-sm font-semibold text-destructive hover:bg-muted">
+          <Trash2 className="w-4 h-4 inline mr-1" /> Delete from list
+        </button>
       )}
 
       {(req.status === 'pending' || req.status === 'offered') && (
