@@ -222,8 +222,8 @@ const History = () => {
                         <button
                           onClick={async () => {
                             try {
-                              await sendBillOnWhatsApp(record, useStore.getState().invoiceSettings?.hotel_name || '');
-                              toast.success('Bill link ready in WhatsApp. Press Send there.');
+                              const shown = await sendBillOnWhatsApp(record, useStore.getState().invoiceSettings?.hotel_name || '');
+                              toast.success(shown ? "Guest's chat is open and the bill PDF is shown in the folder. Drag the PDF into the chat and press Send." : "Guest's chat is open. The bill PDF is saved in the bills folder: attach it and press Send.", { duration: 8000 });
                             } catch (e) {
                               toast.error((e as Error).message);
                             }

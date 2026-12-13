@@ -381,6 +381,9 @@ function bookingFieldsFromRow(row: Record<string, any>): Partial<HistoryRecord> 
   if ('booking_no' in row) out.bookingNo = row.booking_no || undefined;
   if ('hold_until' in row) out.holdUntil = row.hold_until || undefined;
   if ('request_id' in row) out.requestId = row.request_id || undefined;
+  // Adults and children (14 Dec 2026): only when set, so old rows keep "persons".
+  if (row.adults != null) out.adults = Number(row.adults);
+  if (row.children != null) out.children = Number(row.children);
   return out;
 }
 

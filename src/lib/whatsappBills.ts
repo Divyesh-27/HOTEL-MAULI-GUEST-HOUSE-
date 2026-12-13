@@ -1,49 +1,37 @@
 /**
- * Send a checked-out bill to the guest's WhatsApp from the desktop (13 Dec
- * 2026, same as the phone): the PDF goes to the private 'shared-docs' folder,
- * and the guest's chat opens (wa.me) with a 7-day link to it.
+ * Send a checked-out bill to the guest on WhatsApp from the desktop, as the
+ * real PDF file (14 Dec 2026: the owner wants the PDF, not a link).
+ *
+ * A website can't attach a file to a WhatsApp chat, so the desktop:
+ * 1. saves the bill PDF in the bills folder,
+ * 2. shows it selected in File Explorer,
+ * 3. opens the guest's own chat (wa.me) with a short message.
+ * The desk drags the PDF from Explorer into the chat and presses Send.
  */
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
-import { supabase } from '@/lib/supabaseBridge';
 import { generateRecordInvoiceHTML } from '@/utils/pdfUtils';
 import { openWhatsApp } from '@/lib/onlineBookings';
 
-async function invoicePdf(record: any): Promise<ArrayBuffer> {
-  const div = document.createElement('div');
-  div.style.cssText = 'position:absolute;left:-9999px;top:0;width:210mm;background:#ffffff';
-  div.innerHTML = generateRecordInvoiceHTML(record);
-  document.body.appendChild(div);
-  try {
-    const canvas = await html2canvas(div, { scale: 2, useCORS: true, backgroundColor: '#ffffff' });
-    const img = canvas.toDataURL('image/jpeg', 0.92);
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    const w = pdf.internal.pageSize.getWidth();
-    const props = pdf.getImageProperties(img);
-    pdf.addImage(img, 'JPEG', 0, 0, w, (props.height * w) / props.width);
-    return pdf.output('arraybuffer');
-  } finally {
-    document.body.removeChild(div);
-  }
+interface BillApi {
+  pdfGenerate?: (filename: string, html: string) => Promise<boolean>;
+  revealPdf?: (filename: string) => Promise<boolean>;
 }
 
-async function shareLink(fileName: string, pdf: ArrayBuffer): Promise<string> {
-  if (!supabase) throw new Error('Cloud sign-in is not set up on this computer.');
-  const now = new Date();
-  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const path = `${month}/${crypto.randomUUID()}/${fileName.replace(/[^\w.-]+/g, '_')}`;
-  const bucket = supabase.storage.from('shared-docs');
-  const up = await bucket.upload(path, new Blob([pdf], { type: 'application/pdf' }), { contentType: 'application/pdf', upsert: false });
-  if (up.error) throw new Error(/fetch|network/i.test(up.error.message) ? 'No internet. Sending the bill needs the internet.' : up.error.message);
-  const signed = await bucket.createSignedUrl(path, 7 * 86_400, { download: fileName });
-  if (signed.error || !signed.data?.signedUrl) throw new Error(signed.error?.message ?? 'Could not make the link.');
-  return signed.data.signedUrl;
+export function billPdfName(record: { billNo?: number | string; roomNos?: string[]; guestName?: string; id?: string }): string {
+  const guest = String(record.guestName || 'Guest').replace(/[^a-zA-Z0-9]/g, '_');
+  const room = (record.roomNos || []).join('-') || 'Room';
+  return `Hotel_Mauli_Bill_${record.billNo ?? String(record.id ?? '').slice(-6)}_${room}_${guest}.pdf`;
 }
 
-export async function sendBillOnWhatsApp(record: any, hotelName: string): Promise<void> {
+/** Returns true when the PDF is shown in Explorer (the desk drags it into the chat). */
+export async function sendBillOnWhatsApp(record: any, hotelName: string): Promise<boolean> {
+  const api = (window as unknown as { electronAPI?: BillApi }).electronAPI;
+  if (!api?.pdfGenerate) throw new Error('Saving the PDF works only in the desktop app.');
   const name = String(record.guestName || 'Guest').trim().split(/\s+/)[0] || 'Guest';
   const hotel = hotelName.trim() || 'Hotel Mauli Guest House';
-  const fileName = `Bill-${record.billNo || String(record.id).slice(-6)}.pdf`;
-  const link = await shareLink(fileName, await invoicePdf(record));
-  await openWhatsApp(record.mobile, `Namaste ${name}, thank you for staying at ${hotel}. Here is your bill.\n\nBill ${record.billNo ?? ''}: ${link}`);
+  const file = billPdfName(record);
+  const ok = await api.pdfGenerate(file, generateRecordInvoiceHTML(record));
+  if (ok === false) throw new Error('The bill PDF could not be saved.');
+  const shown = (await api.revealPdf?.(file)) ?? false;
+  await openWhatsApp(record.mobile, `Namaste ${name}, thank you for staying at ${hotel}. Your bill${record.billNo ? ` no. ${record.billNo}` : ''} is attached.`);
+  return shown;
 }

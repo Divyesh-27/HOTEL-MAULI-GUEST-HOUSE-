@@ -9,6 +9,10 @@ import { buildRateSnapshot, getActiveRateMode, getBookingRoomTotal, buildNightRa
 import type { AdvancePayment, Booking } from '@/types';
 import {
   applyFormToBooking,
+  bookingFieldsFromRequest,
+  CONFIRM_RULE,
+  defaultRequestCheckIn,
+  linkRequestPhotos,
   confirmationMessage,
   createGuestForm,
   createRequest,
@@ -48,7 +52,7 @@ const card = 'bg-card p-5 rounded-xl border border-border shadow-sm';
 
 const STATUS: Record<BookingRequestRow['status'], [string, string]> = {
   pending: ['Link sent, waiting for the guest', 'text-muted-foreground'],
-  submitted: ['Filled: pick a room', 'text-primary font-semibold'],
+  submitted: ['Details in: set dates & room', 'text-primary font-semibold'],
   offered: ['Awaiting advance', 'text-amber-600 font-semibold'],
   confirmed: ['Confirmed', 'text-green-600 font-semibold'],
   expired: ['Expired', 'text-muted-foreground'],
@@ -160,7 +164,7 @@ function Requests() {
       <div className="space-y-4">
         <div className={card}>
           <h3 className="font-bold text-foreground mb-1">Reserve booking</h3>
-          <p className="text-sm text-muted-foreground mb-3">The guest gets a WhatsApp link to fill their details and what room they need.</p>
+          <p className="text-sm text-muted-foreground mb-3">The guest gets a WhatsApp link to fill their details (adults, children, ID photo). You then set the dates, room, total and advance here.</p>
           <div className="space-y-2">
             <input className={`${inputCls} w-full`} placeholder="Guest's mobile" inputMode="tel" value={mobile} onChange={(e) => setMobile(e.target.value)} />
             <input className={`${inputCls} w-full`} placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} />
@@ -194,7 +198,13 @@ function Requests() {
                 {r.booking_no ? <span className="text-muted-foreground font-normal"> · {r.booking_no}</span> : null}
               </div>
               <div className="text-xs text-muted-foreground">
-                {r.offer ? `Room ${r.offer.room_nos.join(', ')} · ${dateTimeLabel(r.offer.check_in)}` : r.data ? `${dateTimeLabel(requestedCheckIn(r.data))} · ${requestedNights(r.data)} nights` : `Sent ${dateTimeLabel(r.created_at)}`}
+                {r.offer
+                  ? `Room ${r.offer.room_nos.join(', ')} · ${dateTimeLabel(r.offer.check_in)}`
+                  : r.data && requestedCheckIn(r.data)
+                    ? `${dateTimeLabel(requestedCheckIn(r.data))} · ${requestedNights(r.data)} nights`
+                    : r.data
+                      ? `Filled ${dateTimeLabel(r.submitted_at ?? r.updated_at)}`
+                      : `Sent ${dateTimeLabel(r.created_at)}`}
               </div>
               <div className={`text-xs ${STATUS[r.status][1]}`}>{STATUS[r.status][0]}</div>
             </button>
@@ -225,7 +235,17 @@ function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel
     })),
   );
   const d = req.data;
-  const [checkIn, setCheckIn] = useState(req.offer?.check_in || requestedCheckIn(d));
+  const [checkIn, setCheckIn] = useState(req.offer?.check_in || requestedCheckIn(d) || defaultRequestCheckIn());
+  const [photoUrls, setPhotoUrls] = useState<string[]>([]);
+  const photoKey = (req.photo_paths ?? []).join('|');
+  useEffect(() => {
+    if (!photoKey) return setPhotoUrls([]);
+    let gone = false;
+    void guestIdPhotoLinks(photoKey.split('|')).then((u) => !gone && setPhotoUrls(u));
+    return () => {
+      gone = true;
+    };
+  }, [photoKey]);
   const [days, setDays] = useState(req.offer?.days || requestedNights(d));
   const [picked, setPicked] = useState<string[]>(req.offer?.room_nos ?? []);
   const [total, setTotal] = useState(req.offer?.total ?? 0);
@@ -274,11 +294,7 @@ function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel
         billDate,
         guestName: d?.guest_name || nameOf(req),
         mobile: mobileOf(req),
-        address: d?.address ?? '',
-        persons: d?.persons ?? '',
-        age: '',
-        coming: '',
-        going: '',
+        ...bookingFieldsFromRequest(d),
         checkIn,
         days,
         roomNos: picked,
@@ -299,6 +315,8 @@ function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel
       addBooking(booking, { modeId: 'custom', modeName: 'Custom', rates, created_at: new Date().toISOString() });
       const offer: RequestOffer = { room_nos: picked, check_in: checkIn, days, total, advance_due: advance };
       onChange(await updateRequest(req.id, { status: 'offered', offer, offered_at: new Date().toISOString(), hold_until: until, booking_id: booking.id }));
+      // The guest's ID photos go with the booking, so the lodge PC keeps them.
+      await linkRequestPhotos(req, booking, hotel).catch((e) => console.warn('[request] photo link failed', e));
       await openWhatsApp(mobileOf(req), paymentRequestMessage(nameOf(req), hotel, offer, until, requestLink(req.token)));
       toast.success(`Room ${picked.join(', ')} held for ${HOLD_HOURS} hours. Press Send in WhatsApp.`);
     });
@@ -321,8 +339,15 @@ function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel
 
   const cancelReq = (status: 'declined' | 'cancelled') =>
     run(async () => {
-      if (!window.confirm(status === 'declined' ? 'Decline this request?' : 'Cancel this request and free the held room?')) return;
-      if (req.booking_id && useStore.getState().bookings.some((x) => x.id === req.booking_id)) cancelBooking(req.booking_id, 'Booking request cancelled before the advance');
+      const ask =
+        status === 'declined'
+          ? 'Decline this request?'
+          : req.status === 'confirmed'
+            ? 'Delete this booking? It moves to History → Cancelled and the room is freed.'
+            : 'Delete this held booking? It moves to History → Cancelled and the room is freed.';
+      if (!window.confirm(ask)) return;
+      if (req.booking_id && useStore.getState().bookings.some((x) => x.id === req.booking_id))
+        cancelBooking(req.booking_id, req.status === 'confirmed' ? 'Reserved booking deleted' : 'Held booking deleted before the advance');
       onChange(await updateRequest(req.id, { status }));
     });
 
@@ -355,10 +380,36 @@ function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel
         {d ? (
           <div>
             {row('Address', d.address || '-')}
-            {row('Persons', d.persons || '-')}
-            {row('Wants', requirementsLine(d))}
-            {row('Stay asked', requestedCheckIn(d) ? `${dateTimeLabel(requestedCheckIn(d))} · ${requestedNights(d)} nights` : '-')}
+            {row('Persons', (() => {
+              const p = bookingFieldsFromRequest(d);
+              return `${p.adults} adult${p.adults === 1 ? '' : 's'}${p.children ? `, ${p.children} child${p.children === 1 ? '' : 'ren'}` : ''}`;
+            })())}
+            {d.other_persons ? row('Others', d.other_persons) : null}
+            {d.age ? row('Age', d.age) : null}
+            {d.occupation ? row('Occupation', d.occupation) : null}
+            {d.coming_from || d.going_to ? row('From → to', `${d.coming_from || '-'} → ${d.going_to || '-'}`) : null}
+            {d.car_no || d.car_model ? row('Vehicle', [d.car_no, d.car_model].filter(Boolean).join(' · ')) : null}
+            {d.check_in_time ? row('Arrival', d.check_in_time) : null}
+            {requirementsLine(d) ? row('Wants', requirementsLine(d)) : null}
+            {requestedCheckIn(d) ? row('Asked for', `${dateTimeLabel(requestedCheckIn(d))} · ${requestedNights(d)} nights`) : null}
             {d.notes ? row('Notes', d.notes) : null}
+            {d.identity_proof_type ? row('ID proof', d.identity_proof_type) : null}
+            <div className="mt-3">
+              <div className="text-sm text-muted-foreground mb-2">ID photo</div>
+              {(req.photo_paths ?? []).length === 0 ? (
+                <p className="text-sm text-muted-foreground">No ID photo sent.</p>
+              ) : photoUrls.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Loading…</p>
+              ) : (
+                <div className="flex gap-2 flex-wrap">
+                  {photoUrls.map((u, i) => (
+                    <a key={u} href={u} target="_blank" rel="noreferrer" className="block w-40 overflow-hidden rounded-lg border border-border">
+                      <img src={u} alt={i === 0 ? 'ID front' : 'ID back'} className="aspect-[4/3] w-full object-cover" />
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">The guest hasn't filled the form yet (sent {dateTimeLabel(req.created_at)}).</p>
@@ -381,8 +432,8 @@ function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel
             </div>
           </div>
           <div className={card}>
-            <h4 className="font-bold mb-1">Free rooms · pick {requestedRooms(d)}</h4>
-            <p className="text-xs text-muted-foreground mb-3">Best match first. Green = matches type, floor and beds.</p>
+            <h4 className="font-bold mb-1">{d?.rooms_needed ? `Free rooms · pick ${requestedRooms(d)}` : 'Free rooms for these dates'}</h4>
+            <p className="text-xs text-muted-foreground mb-3">Free for the whole stay. Click to pick one or more.</p>
             {matches.length === 0 && <p className="text-sm text-muted-foreground">No room is free for the whole stay.</p>}
             <div className="grid grid-cols-3 md:grid-cols-5 gap-2">
               {matches.map((m) => {
@@ -427,7 +478,7 @@ function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel
               </label>
             </div>
             <p className="text-xs text-muted-foreground mt-3">
-              The room is held for {HOLD_HOURS} hours. The guest's message says: confirmed only after the advance. {NO_REFUND}
+              The room is held for {HOLD_HOURS} hours. The guest's message says, in bold: {CONFIRM_RULE} {NO_REFUND}
             </p>
           </div>
           <div className="flex gap-3">
@@ -482,10 +533,19 @@ function RequestDetail({ req, hotel, onChange }: { req: BookingRequestRow; hotel
             <button type="button" disabled={busy || !(paid > 0)} onClick={() => void confirm()} className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-green-600 text-white font-bold disabled:opacity-50">
               <Check className="w-4 h-4" /> Advance received: confirm booking
             </button>
-            <button type="button" disabled={busy} onClick={() => void cancelReq('cancelled')} className="px-4 py-3 rounded-lg border border-border font-semibold hover:bg-muted">
-              Cancel
+            <button type="button" disabled={busy} onClick={() => void cancelReq('cancelled')} className="px-4 py-3 rounded-lg border border-border font-semibold text-destructive hover:bg-muted">
+              <X className="w-4 h-4 inline" /> Delete
             </button>
           </div>
+        </div>
+      )}
+
+      {req.status === 'confirmed' && req.booking_id && bookings.some((x) => x.id === req.booking_id) && (
+        <div className={`${card} flex items-center gap-3`}>
+          <span className="text-sm text-muted-foreground flex-1">Confirmed. The booking is with the reservations (Room Cards, Calendar, Dashboard).</span>
+          <button type="button" disabled={busy} onClick={() => void cancelReq('cancelled')} className="px-4 py-2 rounded-lg border border-border font-semibold text-destructive hover:bg-muted">
+            <X className="w-4 h-4 inline" /> Delete booking
+          </button>
         </div>
       )}
 

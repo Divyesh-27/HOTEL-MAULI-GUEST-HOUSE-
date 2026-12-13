@@ -14,6 +14,9 @@ import type { Booking, Room } from '@/types';
 export const FORM_PAGE = 'https://divyesh-27.github.io/lodge-manager-mobile/';
 export const HOLD_HOURS = 3;
 export const NO_REFUND = 'No refund on cancellation.';
+export const CONFIRM_RULE = 'Booking will be confirmed after the advance payment only.';
+/** WhatsApp shows *text* in bold. */
+const POLICY_BOLD = `*${CONFIRM_RULE}*\n*${NO_REFUND}*`;
 
 export type RequestStatus = 'pending' | 'submitted' | 'offered' | 'confirmed' | 'expired' | 'declined' | 'cancelled';
 
@@ -22,6 +25,17 @@ export interface RequestData {
   mobile?: string;
   address?: string;
   persons?: string;
+  adults?: string;
+  children?: string;
+  age?: string;
+  other_persons?: string;
+  occupation?: string;
+  identity_proof_type?: string;
+  coming_from?: string;
+  going_to?: string;
+  car_no?: string;
+  car_model?: string;
+  customer_gstin?: string;
   check_in_date?: string;
   check_in_time?: string;
   nights?: string;
@@ -49,6 +63,7 @@ export interface BookingRequestRow {
   status: RequestStatus;
   submitted_at: string | null;
   data: RequestData | null;
+  photo_paths?: string[] | null;
   offer: RequestOffer | null;
   hold_until: string | null;
   booking_id: string | null;
@@ -63,6 +78,8 @@ export interface GuestFormData {
   mobile?: string;
   address?: string;
   persons?: string;
+  adults?: string;
+  children?: string;
   other_persons?: string;
   age?: string;
   occupation?: string;
@@ -246,7 +263,7 @@ const hotelOf = (h: string) => h.trim() || 'Hotel Mauli Guest House';
 const stayLine = (checkIn: string, days: number) => `${dateTimeLabel(checkIn)} · ${days} night${days === 1 ? '' : 's'}`;
 
 export const requestMessage = (guestName: string, hotel: string, link: string) =>
-  `Namaste ${firstName(guestName)}, thank you for choosing ${hotelOf(hotel)}! Please fill in your details and room requirements here:\n${link}\n\nYour booking is confirmed only after the advance payment. ${NO_REFUND}`;
+  `Namaste ${firstName(guestName)}, thank you for choosing ${hotelOf(hotel)}! Please fill in your details and ID proof here:\n${link}\n\n${POLICY_BOLD}`;
 
 export const paymentRequestMessage = (guestName: string, hotel: string, o: RequestOffer, holdTill: string, link: string) =>
   [
@@ -255,9 +272,10 @@ export const paymentRequestMessage = (guestName: string, hotel: string, o: Reque
     `Total: ${rupees(o.total)}`,
     `Advance to confirm: ${rupees(o.advance_due)}`,
     '',
-    `Pay the advance here (QR / UPI):\n${link}`,
+    `Payment details:\n${link}`,
     '',
-    `The room is held for you for ${HOLD_HOURS} hours${timeOf(holdTill) ? ` (till ${timeOf(holdTill)})` : ''}. Your booking is confirmed only after the advance payment. ${NO_REFUND}`,
+    `The room is held for you for ${HOLD_HOURS} hours${timeOf(holdTill) ? ` (till ${timeOf(holdTill)})` : ''}.`,
+    POLICY_BOLD,
   ].join('\n');
 
 export const confirmationMessage = (guestName: string, hotel: string, bookingNo: string, o: RequestOffer, paid: number) =>
@@ -270,7 +288,7 @@ export const confirmationMessage = (guestName: string, hotel: string, bookingNo:
     `Advance received: ${rupees(paid)}`,
     `Balance at check-in: ${rupees(Math.max(0, o.total - paid))}`,
     '',
-    NO_REFUND,
+    `*${NO_REFUND}*`,
   ].join('\n');
 
 export const formMessage = (guestName: string, hotel: string, link: string) =>
@@ -334,7 +352,8 @@ export async function listGuestForms(): Promise<GuestFormRow[]> {
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
   const { data, error } = await client().from('guest_forms').select('*').gte('created_at', since).order('created_at', { ascending: false }).limit(200);
   if (error) throw new Error(friendly(error.message));
-  return (data ?? []) as GuestFormRow[];
+  // Desk and request photo rows are not guest links.
+  return ((data ?? []) as (GuestFormRow & { source?: string | null })[]).filter((f) => f.source !== 'desk' && f.source !== 'request');
 }
 
 export async function createGuestForm(b: Booking, hotel: string): Promise<string> {
@@ -374,6 +393,85 @@ export async function guestIdPhotoLinks(paths: string[]): Promise<string[]> {
 }
 
 /** Guest-form answers onto a booking: blanks keep what the desk had; money, rooms and dates untouched. */
+/** Adults and children from a form or request (old forms send only persons). */
+export function peopleFrom(d: { adults?: string; children?: string; persons?: string } | null): { adults?: number; children?: number; persons?: string } {
+  const adults = parseInt(String(d?.adults ?? ''), 10);
+  if (!(adults >= 1)) return {};
+  const children = Math.max(0, parseInt(String(d?.children ?? '0'), 10) || 0);
+  return { adults, children, persons: String(adults + children) };
+}
+
+/** Default check-in for a request with no date: tomorrow, 12:00 local. */
+export function defaultRequestCheckIn(now: Date = new Date()): string {
+  const t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}T12:00`;
+}
+
+/** The guest's answers as booking fields. */
+export function bookingFieldsFromRequest(d: RequestData | null) {
+  const s = (v: string | undefined) => (v ?? '').trim();
+  const p = peopleFrom(d);
+  const total = p.persons ?? (s(d?.persons) || '1');
+  return {
+    address: s(d?.address),
+    persons: total,
+    ...(p.adults ? { adults: p.adults, children: p.children ?? 0 } : { adults: Math.max(1, parseInt(total, 10) || 1), children: 0 }),
+    age: s(d?.age),
+    otherPersons: s(d?.other_persons),
+    occupation: s(d?.occupation),
+    identityProofType: s(d?.identity_proof_type),
+    coming: s(d?.coming_from),
+    going: s(d?.going_to),
+    carNo: s(d?.car_no).toUpperCase(),
+    carModel: s(d?.car_model),
+    customerGstin: s(d?.customer_gstin).toUpperCase(),
+  };
+}
+
+/** Links a request's ID photos to its booking, so this PC (or the lodge PC) keeps them. */
+export async function linkRequestPhotos(req: BookingRequestRow, booking: Booking, hotel: string): Promise<void> {
+  const paths = req.photo_paths ?? [];
+  if (!paths.length) return;
+  const now = new Date().toISOString();
+  const { error } = await client()
+    .from('guest_forms')
+    .upsert(
+      {
+        token: req.token,
+        booking_id: booking.id,
+        hotel_name: hotel,
+        room_nos: booking.roomNos,
+        check_in: booking.checkIn,
+        days: booking.days,
+        prefill: {},
+        data: req.data ?? {},
+        status: 'applied',
+        submitted_at: now,
+        applied_at: now,
+        photo_paths: paths,
+        device: getDesktopDeviceId(),
+        source: 'request',
+        updated_at: now,
+      },
+      { onConflict: 'token' },
+    );
+  if (error) throw new Error(friendly(error.message));
+}
+
+/** The staff's QR-on-guest-form switch (app_settings). On when not set. */
+export async function getShowQrOnGuestForm(): Promise<boolean> {
+  const { data, error } = await client().from('app_settings').select('show_qr_on_guest_form').eq('id', 'default').maybeSingle();
+  if (error || !data) return true;
+  return (data as { show_qr_on_guest_form: boolean }).show_qr_on_guest_form !== false;
+}
+
+export async function setShowQrOnGuestForm(on: boolean): Promise<void> {
+  const { error } = await client()
+    .from('app_settings')
+    .upsert({ id: 'default', show_qr_on_guest_form: on, updated_at: new Date().toISOString(), device: getDesktopDeviceId(), source: 'desktop' });
+  if (error) throw new Error(friendly(error.message));
+}
+
 export function applyFormToBooking<T extends Booking>(b: T, d: GuestFormData): T {
   const pick = (v: string | undefined, upper = false) => {
     const t = String(v ?? '').trim();
@@ -385,6 +483,7 @@ export function applyFormToBooking<T extends Booking>(b: T, d: GuestFormData): T
     mobile: pick(d.mobile) ?? b.mobile,
     address: pick(d.address) ?? b.address,
     persons: pick(d.persons) ?? b.persons,
+    ...peopleFrom(d),
     otherPersons: pick(d.other_persons) ?? b.otherPersons,
     age: pick(d.age) ?? b.age,
     occupation: pick(d.occupation) ?? b.occupation,
@@ -401,7 +500,9 @@ export const FORM_FIELDS: [keyof GuestFormData, string][] = [
   ['guest_name', 'Name'],
   ['mobile', 'Mobile'],
   ['address', 'Address'],
-  ['persons', 'Persons'],
+  ['adults', 'Adults'],
+  ['children', 'Children'],
+  ['persons', 'Total persons'],
   ['other_persons', 'Others staying'],
   ['age', 'Age'],
   ['occupation', 'Occupation'],

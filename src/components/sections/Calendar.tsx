@@ -1,283 +1,306 @@
-import { confirmMissingDetails } from '@/utils/checkInReminder';
-import { useState } from 'react';
-import { ChevronLeft, ChevronRight, X, Plus, Users, CalendarDays, Receipt } from 'lucide-react';
-import { useStore } from '@/store/useStore';
-import { Booking } from '@/types';
-import { cn } from '@/lib/utils';
-import { normalizeToDayStr, getCheckoutDayStr } from '@/utils/availabilityUtils';
-import { toLocalDateString } from '@/utils/dateUtils';
-import BillingModal from './BillingModal'; // We can reuse BillingModal here!
-
+import { useMemo, useState, type CSSProperties } from 'react';
+import { CalendarDays, ChevronLeft, ChevronRight, LogIn, Plus, Receipt, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { useStore } from '@/store/useStore';
+import type { Booking, HistoryRecord, Room } from '@/types';
+import { cn } from '@/lib/utils';
+import { toLocalDateString } from '@/utils/dateUtils';
+import { addDays, formatDayLabel, roomStatusForDay, type RoomDayStatus } from '@/utils/roomDayStatus';
+import { monthShort, rangeLabel, rowSegments, SPAN, weekdayShort, windowDays } from '@/utils/calendarTimeline';
+import { confirmMissingDetails } from '@/utils/checkInReminder';
+import GuestDetailsModal from '@/components/modals/GuestDetailsModal';
+import BillingModal from './BillingModal';
 
+const ROOM_W = 64;
+const CELL_MIN = 40;
+const ROW_H = 48;
+
+type Picked =
+  | { kind: 'booking'; booking: Booking | HistoryRecord; fromHistory: boolean }
+  | { kind: 'free'; room: Room; date: string }
+  | null;
+
+/**
+ * Calendar (14 Dec 2026): the same view as the phone. Rooms down the side,
+ * 30 days across, one coloured bar per stay with the guest's name. Click a bar
+ * for the booking (details, check in, check out); click a free day to book it.
+ */
 const Calendar = () => {
-  const { bookings, currentMonth, setMonth, convertReservationToCheckIn, setSection } = useStore(useShallow(state => ({
-    bookings: state.bookings,
-    currentMonth: state.currentMonth,
-    setMonth: state.setMonth,
-    convertReservationToCheckIn: state.convertReservationToCheckIn,
-    setSection: state.setSection
-  })));
-  const [selectedDayBookings, setSelectedDayBookings] = useState<{ date: string, bookings: Booking[] } | null>(null);
-  const [checkoutBooking, setCheckoutBooking] = useState<Booking | null>(null); // For handling checkouts
+  const { rooms, bookings, history, roomStatus, setSection, setPrefilledRegistration, convertReservationToCheckIn, updateBooking, updateHistory } = useStore(
+    useShallow((s) => ({
+      rooms: s.rooms,
+      bookings: s.bookings,
+      history: s.history,
+      roomStatus: s.roomStatus,
+      setSection: s.setSection,
+      setPrefilledRegistration: s.setPrefilledRegistration,
+      convertReservationToCheckIn: s.convertReservationToCheckIn,
+      updateBooking: s.updateBooking,
+      updateHistory: s.updateHistory,
+    })),
+  );
+  const today = toLocalDateString(new Date());
+  const [start, setStart] = useState(today);
+  const [picked, setPicked] = useState<Picked>(null);
+  const [checkout, setCheckout] = useState<Booking | null>(null);
 
-  const year = currentMonth.getFullYear();
-  const month = currentMonth.getMonth();
+  const days = useMemo(() => windowDays(start, SPAN), [start]);
+  const rows = useMemo(
+    () =>
+      rooms.map((room) => ({
+        room,
+        statuses: days.map((d) => roomStatusForDay(room, d, bookings, history, roomStatus as Record<string, string | undefined>)),
+      })),
+    [rooms, days, bookings, history, roomStatus],
+  );
+  const segments = useMemo(() => rows.map((r) => rowSegments(days, r.statuses)), [rows, days]);
 
-  const monthName = new Date(year, month).toLocaleString('default', { month: 'long', year: 'numeric' });
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const firstDay = new Date(year, month, 1).getDay();
+  const gridStyle: CSSProperties = { display: 'grid', gridTemplateColumns: `${ROOM_W}px repeat(${SPAN}, minmax(${CELL_MIN}px, 1fr))` };
 
-  const changeMonth = (delta: number) => {
-    const newDate = new Date(currentMonth);
-    newDate.setMonth(newDate.getMonth() + delta);
-    setMonth(newDate);
-  };
-
-  const getBookingsForDate = (dateStr: string) => {
-    return bookings.filter((b) => {
-      const start = normalizeToDayStr(b.checkIn);
-      const end = getCheckoutDayStr(b.checkIn, b.days || 1);
-      return dateStr >= start && dateStr < end;
+  // Month picker: this month back 12 and forward 24.
+  const monthOptions = useMemo(() => {
+    const now = new Date();
+    return Array.from({ length: 37 }, (_, i) => {
+      const d = new Date(now.getFullYear(), now.getMonth() - 12 + i, 1);
+      const value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+      return { value, label: `${monthShort(d.getMonth() + 1)} ${d.getFullYear()}` };
     });
+  }, []);
+
+  const book = (room: Room, date: string, isReservation: boolean) => {
+    setPicked(null);
+    setPrefilledRegistration({
+      roomNos: [room.roomNo],
+      checkIn: isReservation ? `${date}T12:00` : `${date}T${String(new Date().getHours()).padStart(2, '0')}:${String(new Date().getMinutes()).padStart(2, '0')}`,
+      isReservation,
+      returnTo: 'calendar',
+    });
+    setSection('registration');
   };
 
-  const handleCellClick = (dateStr: string, dayBookings: Booking[]) => {
-    if (dayBookings.length > 0) {
-      setSelectedDayBookings({ date: dateStr, bookings: dayBookings });
-    } else {
-      setSection('registration');
-    }
+  const checkIn = (b: Booking) => {
+    if (!window.confirm(`Convert reservation for ${b.guestName} to Check-In now?`)) return;
+    if (!confirmMissingDetails(b)) return;
+    convertReservationToCheckIn(b.id);
+    setPicked(null);
   };
 
-  const handleCheckIn = (id: string, guestName: string) => {
-    if (confirm(`Convert reservation for ${guestName} to Check-In now?`) && confirmMissingDetails(bookings.find(b => b.id === id))) {
-      convertReservationToCheckIn(id);
-      setSelectedDayBookings(null);
-    }
-  };
-
-  const days = [];
-  
-  // Empty cells for days before first day of month
-  for (let i = 0; i < firstDay; i++) {
-    days.push(<div key={`empty-${i}`} className="bg-secondary/10 border-r border-b border-border opacity-50" />);
-  }
-
-  // Days of the month
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    const dayBookings = getBookingsForDate(dateStr);
-    const isToday = dateStr === toLocalDateString(new Date());
-
-    // Counts
-    const occupiedCount = dayBookings.filter(b => !b.isReservation).length;
-    const reservedCount = dayBookings.filter(b => b.isReservation).length;
-    const isEmpty = dayBookings.length === 0;
-
-    days.push(
-      <div
-        key={d}
-        onClick={() => handleCellClick(dateStr, dayBookings)}
-        className={cn(
-          'calendar-day group relative flex flex-col p-2 min-h-[120px] transition-all cursor-pointer border-r border-b border-border',
-          isToday ? 'bg-primary/5' : 'bg-card hover:bg-secondary/50',
-          'hover:shadow-inner hover:border-accent z-10'
-        )}
-      >
-        {/* Date Number - Top Left */}
-        <div className={cn(
-          'text-left text-sm font-bold mb-2',
-          isToday ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground transition-colors'
-        )}>
-          {d}
-        </div>
-        
-        {/* Indicators */}
-        <div className="flex flex-col gap-1.5 flex-1">
-          {occupiedCount > 0 && (
-            <div className="flex justify-between items-center bg-status-occupied/10 border border-status-occupied/20 text-status-occupied rounded px-1.5 py-0.5 text-xs font-bold">
-              <span>Occupied</span>
-              <span>{occupiedCount}</span>
-            </div>
-          )}
-          {reservedCount > 0 && (
-            <div className="flex justify-between items-center bg-status-reserved/10 border border-status-reserved/20 text-status-reserved rounded px-1.5 py-0.5 text-xs font-bold">
-              <span>Reserved</span>
-              <span>{reservedCount}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Hover Plus Button */}
-        {isEmpty && (
-          <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-background/40 backdrop-blur-[1px]">
-            <div className="bg-primary text-primary-foreground rounded-full p-2 shadow-lg transform scale-90 group-hover:scale-100 transition-transform">
-              <Plus className="w-5 h-5" />
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
+  const pickedBooking = picked?.kind === 'booking' ? picked : null;
+  const active = pickedBooking && !pickedBooking.fromHistory ? (pickedBooking.booking as Booking) : null;
 
   return (
     <div className="animate-fade-in space-y-4">
-      <div className="bg-card rounded-xl shadow-sm border border-border p-6 w-full">
+      <div className="w-full rounded-xl border border-border bg-card shadow-sm">
         {/* Header */}
-        <div className="flex justify-between items-center mb-6">
-          <h3 className="font-bold text-2xl text-foreground tracking-tight">{monthName}</h3>
-          <div className="flex gap-4 items-center">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
+          <div className="flex items-center gap-2">
+            <CalendarDays className="h-5 w-5 text-primary" />
+            <h3 className="text-xl font-bold tracking-tight text-foreground">{rangeLabel(days)}</h3>
+          </div>
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => setSection('registration')}
-              className="flex items-center gap-1.5 bg-primary text-primary-foreground px-4 py-2 rounded-md text-sm font-bold shadow hover:bg-primary/90 transition-colors"
+              onClick={() => setStart(today)}
+              disabled={start === today}
+              className="rounded-md border border-border px-3 py-2 text-sm font-semibold hover:bg-secondary disabled:opacity-40"
             >
-              <Plus className="w-4 h-4" /> New Booking
+              Today
             </button>
-            <div className="flex bg-secondary rounded-md border border-border p-1">
-              <button
-                onClick={() => changeMonth(-1)}
-                className="p-1 rounded hover:bg-background transition-colors"
-              >
-                <ChevronLeft className="w-5 h-5" />
+            <select
+              aria-label="Pick a month"
+              value={monthOptions.some((m) => m.value === start) ? start : ''}
+              onChange={(e) => e.target.value && setStart(e.target.value)}
+              className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+            >
+              <option value="">Pick a month…</option>
+              {monthOptions.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <div className="flex rounded-md border border-border bg-secondary p-1">
+              <button aria-label="Previous 30 days" onClick={() => setStart((d) => addDays(d, -SPAN))} className="rounded p-1 transition-colors hover:bg-background">
+                <ChevronLeft className="h-5 w-5" />
               </button>
-              <button
-                onClick={() => changeMonth(1)}
-                className="p-1 rounded hover:bg-background transition-colors"
-              >
-                <ChevronRight className="w-5 h-5" />
+              <button aria-label="Next 30 days" onClick={() => setStart((d) => addDays(d, SPAN))} className="rounded p-1 transition-colors hover:bg-background">
+                <ChevronRight className="h-5 w-5" />
               </button>
             </div>
           </div>
         </div>
 
+        {rooms.length === 0 ? (
+          <p className="p-6 text-sm text-muted-foreground">No rooms yet. Add rooms in Admin Controls.</p>
+        ) : (
+          <div className="max-h-[calc(100vh-230px)] overflow-auto">
+            <div style={{ minWidth: ROOM_W + SPAN * CELL_MIN }}>
+              {/* Day header */}
+              <div className="sticky top-0 z-30 border-b border-border bg-card" style={gridStyle}>
+                <div className="sticky left-0 z-40 flex items-end border-r border-border bg-card px-2 pb-1 text-[11px] font-semibold uppercase text-muted-foreground">Room</div>
+                {days.map((d) => {
+                  const isToday = d === today;
+                  return (
+                    <div key={d} className={cn('py-1 text-center', isToday && 'text-primary')}>
+                      <div className={cn('text-[11px] font-medium', !isToday && 'text-muted-foreground')}>{d.endsWith('-01') ? monthShort(Number(d.slice(5, 7))) : weekdayShort(d)}</div>
+                      <div className={cn('mx-auto flex h-7 w-7 items-center justify-center rounded-full text-sm font-bold', isToday && 'bg-primary text-primary-foreground')}>{Number(d.slice(8, 10))}</div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* One row per room */}
+              {rows.map(({ room }, ri) => (
+                <div key={room.roomNo} className="border-b border-border" style={{ ...gridStyle, height: ROW_H }}>
+                  <div className="sticky left-0 z-20 flex items-center border-r border-border bg-card px-2 text-base font-bold" style={{ gridRow: 1, gridColumn: 1 }}>
+                    {room.roomNo}
+                  </div>
+                  {days.map((d, di) => (d === today ? <div key={`t-${d}`} className="bg-primary/10" style={{ gridRow: 1, gridColumn: di + 2 }} aria-hidden /> : null))}
+                  {segments[ri].map((seg) => {
+                    const col = { gridRow: 1, gridColumn: `${seg.start + 2} / span ${seg.kind === 'free' ? 1 : seg.span}` };
+                    if (seg.kind === 'free') {
+                      const past = seg.date < today;
+                      if (past) return <div key={seg.start} style={col} className={seg.cleaning ? 'bg-status-cleaning/10' : ''} />;
+                      return (
+                        <button
+                          key={seg.start}
+                          type="button"
+                          style={col}
+                          title={`Room ${room.roomNo}, free on ${formatDayLabel(seg.date)}. Click to book.`}
+                          onClick={() => setPicked({ kind: 'free', room, date: seg.date })}
+                          className={cn('group flex items-center justify-center hover:bg-primary/10', seg.cleaning && 'bg-status-cleaning/10')}
+                        >
+                          <Plus className="h-4 w-4 text-muted-foreground/20 group-hover:text-primary" />
+                        </button>
+                      );
+                    }
+                    if (seg.kind === 'blocked') {
+                      return (
+                        <div key={seg.start} style={col} className="flex items-center px-0.5 py-2">
+                          <div className="flex h-full w-full items-center rounded-md bg-status-maintenance px-2 text-xs font-semibold text-white opacity-60">
+                            <span className="truncate">Maintenance</span>
+                          </div>
+                        </div>
+                      );
+                    }
+                    const st: RoomDayStatus = seg.status;
+                    const b = st.booking!;
+                    const checkedOut = !!st.fromHistory;
+                    const bg = checkedOut || st.state === 'occupied' ? 'bg-status-occupied' : 'bg-status-reserved';
+                    const nights = st.nights ?? 1;
+                    return (
+                      <button
+                        key={seg.start}
+                        type="button"
+                        style={col}
+                        title={`${b.guestName || 'Guest'} · room ${room.roomNo} · ${checkedOut ? 'checked out' : st.state} · ${nights} night${nights === 1 ? '' : 's'} from ${formatDayLabel(b.checkIn.slice(0, 10))}`}
+                        onClick={() => setPicked({ kind: 'booking', booking: b, fromHistory: checkedOut })}
+                        className={cn('group z-10 flex min-w-0 items-stretch py-1.5 text-left', !seg.continuesBefore && 'pl-0.5', !seg.continuesAfter && 'pr-0.5')}
+                      >
+                        <span
+                          style={{ animationDelay: `${Math.min(ri * 25, 300)}ms`, transformOrigin: 'left' }}
+                          className={cn(
+                            'flex min-w-0 flex-1 items-center gap-1 px-2 text-white shadow-sm transition-[filter,transform] animate-bar-in group-hover:brightness-110 group-active:scale-[0.98]',
+                            bg,
+                            seg.continuesBefore ? 'rounded-l-none' : 'rounded-l-lg',
+                            seg.continuesAfter ? 'rounded-r-none' : 'rounded-r-lg',
+                            checkedOut && 'opacity-55',
+                          )}
+                        >
+                          {seg.continuesBefore && <ChevronLeft className="-ml-1 h-3.5 w-3.5 shrink-0" />}
+                          <span className="min-w-0 flex-1 truncate text-sm font-semibold leading-tight">{b.guestName || 'Guest'}</span>
+                          {seg.continuesAfter && <ChevronRight className="-mr-1 h-3.5 w-3.5 shrink-0" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Legend */}
-        <div className="flex gap-6 mb-4 text-xs font-medium text-muted-foreground border-b border-border pb-4">
-          <span className="flex items-center gap-2">
-            <span className="w-3 h-3 bg-status-occupied rounded-[3px]" /> Occupied
+        <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+          <Legend className="bg-status-occupied" label="Occupied" />
+          <Legend className="bg-status-reserved" label="Reserved" />
+          <Legend className="bg-status-occupied opacity-55" label="Checked out" />
+          <Legend className="bg-status-maintenance opacity-60" label="Maintenance" />
+          <Legend className="bg-status-cleaning/30" label="Cleaning" />
+          <span className="flex items-center gap-1.5">
+            <Plus className="h-3 w-3" /> Click a free day to book
           </span>
-          <span className="flex items-center gap-2">
-            <span className="w-3 h-3 bg-status-reserved rounded-[3px]" /> Reserved
-          </span>
-        </div>
-
-        {/* Day Headers */}
-        <div className="grid grid-cols-7 gap-0 text-left font-bold text-muted-foreground text-xs uppercase tracking-wider mb-2 pl-2">
-          <div>SUN</div>
-          <div>MON</div>
-          <div>TUE</div>
-          <div>WED</div>
-          <div>THU</div>
-          <div>FRI</div>
-          <div>SAT</div>
-        </div>
-
-        {/* Calendar Grid */}
-        <div className="grid grid-cols-7 gap-0 bg-card border-t border-l border-border rounded-lg overflow-hidden shadow-sm">
-          {days}
         </div>
       </div>
 
-      {/* Date Listings Modal */}
-      {selectedDayBookings && (
-        <div 
-          className="fixed inset-0 bg-background/80 backdrop-blur-sm z-40 flex items-center justify-center p-4 animate-fade-in"
-          onClick={() => setSelectedDayBookings(null)}
-        >
-          <div 
-            className="bg-card rounded-xl shadow-2xl w-full max-w-3xl overflow-hidden animate-scale-in border border-border flex flex-col max-h-[85vh]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-4 bg-secondary flex justify-between items-center border-b border-border">
-              <div className="flex items-center gap-3">
-                <CalendarDays className="w-5 h-5 text-primary" />
-                <h3 className="font-bold text-lg text-foreground">
-                  Bookings for {new Date(selectedDayBookings.date).toLocaleDateString()}
-                </h3>
-              </div>
-              <button 
-                onClick={() => setSelectedDayBookings(null)} 
-                className="text-muted-foreground hover:text-foreground transition-colors p-1"
-              >
-                <X className="w-5 h-5" />
+      {/* Free day: check in (today) or reserve */}
+      {picked?.kind === 'free' && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm animate-fade-in" onClick={() => setPicked(null)}>
+          <div className="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xl animate-pop-up" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-4 flex items-center">
+              <h3 className="text-lg font-bold">
+                Room {picked.room.roomNo} · {formatDayLabel(picked.date)}
+              </h3>
+              <button onClick={() => setPicked(null)} className="ml-auto rounded p-1 hover:bg-secondary" aria-label="Close">
+                <X className="h-5 w-5" />
               </button>
             </div>
-
-            <div className="p-0 overflow-y-auto">
-              <table className="w-full text-left border-collapse">
-                <thead className="bg-secondary/50 text-muted-foreground text-xs uppercase font-bold sticky top-0">
-                  <tr>
-                    <th className="px-6 py-3 border-b border-border">Guest Name</th>
-                    <th className="px-6 py-3 border-b border-border">Rooms</th>
-                    <th className="px-6 py-3 border-b border-border">Type</th>
-                    <th className="px-6 py-3 border-b border-border text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border text-sm">
-                  {selectedDayBookings.bookings.map((b) => (
-                    <tr key={b.id} className="hover:bg-secondary/30 transition-colors group">
-                      <td className="px-6 py-4 font-bold text-foreground flex items-center gap-2">
-                        <Users className="w-4 h-4 text-muted-foreground" /> {b.guestName}
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className="font-mono bg-secondary px-2 py-1 rounded text-xs border border-border">
-                          {b.roomNos.join(', ')}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        {b.isReservation ? (
-                          <span className="text-status-reserved font-bold text-xs uppercase bg-status-reserved/10 px-2 py-1 rounded">Reservation</span>
-                        ) : (
-                          <span className="text-status-occupied font-bold text-xs uppercase bg-status-occupied/10 px-2 py-1 rounded">Active Stay</span>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        {b.isReservation ? (
-                          <button
-                            onClick={() => handleCheckIn(b.id, b.guestName)}
-                            className="bg-status-reserved text-white px-3 py-1.5 rounded text-xs font-bold hover:bg-status-reserved/90 shadow transition-all hover:scale-105"
-                          >
-                            Check In
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => setCheckoutBooking(b)}
-                            className="bg-destructive text-destructive-foreground px-3 py-1.5 rounded text-xs font-bold hover:bg-destructive/90 shadow transition-all hover:scale-105 flex items-center justify-end ml-auto gap-1"
-                          >
-                            <Receipt className="w-3 h-3" /> Check Out
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            
-            <div className="p-4 bg-secondary/50 flex justify-end gap-3 border-t border-border">
-              <button
-                onClick={() => setSelectedDayBookings(null)}
-                className="px-6 py-2 bg-card border border-border rounded hover:bg-secondary text-foreground font-bold text-sm transition-colors"
-              >
-                Close Window
+            <div className="space-y-2">
+              {picked.date === today && (
+                <button onClick={() => book(picked.room, picked.date, false)} className="flex w-full items-center gap-2 rounded-lg bg-status-occupied px-4 py-3 font-bold text-white hover:opacity-90">
+                  <LogIn className="h-4 w-4" /> Check in now
+                </button>
+              )}
+              <button onClick={() => book(picked.room, picked.date, true)} className="flex w-full items-center gap-2 rounded-lg bg-status-reserved px-4 py-3 font-bold text-white hover:opacity-90">
+                <CalendarDays className="h-4 w-4" /> Reserve for {formatDayLabel(picked.date)}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Checkout Modal Overlay utilizing existing component */}
-      {checkoutBooking && (
-        <BillingModal 
-           booking={checkoutBooking} 
-           onClose={() => {
-              setCheckoutBooking(null);
-              setSelectedDayBookings(null); 
-           }} 
+      {/* A stay: the usual guest details, with check in / check out */}
+      {pickedBooking && (
+        <GuestDetailsModal
+          data={pickedBooking.booking}
+          onClose={() => setPicked(null)}
+          onUpdate={(updated: Booking | HistoryRecord) => {
+            if (pickedBooking.fromHistory) updateHistory(updated as HistoryRecord);
+            else updateBooking(updated as Booking);
+            setPicked(null);
+          }}
+          footerActions={
+            active ? (
+              active.isReservation ? (
+                <button onClick={() => checkIn(active)} className="flex items-center gap-1 rounded bg-status-reserved px-4 py-2 text-sm font-bold text-white hover:opacity-90">
+                  <LogIn className="h-4 w-4" /> Check In
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    setCheckout(active);
+                    setPicked(null);
+                  }}
+                  className="flex items-center gap-1 rounded bg-destructive px-4 py-2 text-sm font-bold text-destructive-foreground hover:opacity-90"
+                >
+                  <Receipt className="h-4 w-4" /> Check Out
+                </button>
+              )
+            ) : null
+          }
         />
       )}
+
+      {checkout && <BillingModal booking={checkout} onClose={() => setCheckout(null)} />}
     </div>
   );
 };
+
+function Legend({ className, label }: { className: string; label: string }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className={cn('inline-block h-3 w-3 rounded-sm', className)} /> {label}
+    </span>
+  );
+}
 
 export default Calendar;

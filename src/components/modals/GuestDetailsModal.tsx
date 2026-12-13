@@ -1,3 +1,4 @@
+import { peopleOf } from '@/utils/people';
 import { useState, useRef, useEffect } from 'react';
 import { X, Edit2, Save, Maximize2, Trash2, Camera, AlertCircle, UserPlus } from 'lucide-react';
 import { Booking, HistoryRecord } from '@/types';
@@ -34,6 +35,7 @@ const getNormalizedFormData = (data: Booking | HistoryRecord) => {
     address: raw.address || '',
     otherPersons: raw.otherPersons || raw.other_persons || '',
     persons: raw.persons !== undefined && raw.persons !== null ? String(raw.persons) : '1',
+    ...peopleOf(raw),
     age: raw.age !== undefined && raw.age !== null ? String(raw.age) : '',
     identityProofType: raw.identityProofType || raw.id_proof_type || raw.identity_proof_type || '',
     carNo: raw.carNo || raw.car_no || '',
@@ -151,6 +153,16 @@ const GuestDetailsModal = ({ data, onClose, onUpdate, initialEditMode = false, f
   const [idProofDropdownOpen, setIdProofDropdownOpen] = useState(false);
 
   const handleChange = (name: string, value: string | number) => {
+    if (name === 'adults' || name === 'children') {
+      // Adults and children keep `persons` (the total) in step.
+      setFormData(prev => {
+        const adults = name === 'adults' ? Math.max(1, Math.floor(Number(value)) || 1) : Number(prev.adults) || 1;
+        const children = name === 'children' ? Math.max(0, Math.floor(Number(value)) || 0) : Number(prev.children) || 0;
+        return { ...prev, adults, children, persons: String(adults + children) };
+      });
+      if (validationError) setValidationError(null);
+      return;
+    }
     setFormData(prev => ({ ...prev, [name]: value }));
     if (validationError) setValidationError(null);
   };
@@ -278,13 +290,13 @@ const GuestDetailsModal = ({ data, onClose, onUpdate, initialEditMode = false, f
           <input
             type={type}
             name={name}
-            value={value as string || ''}
+            value={value === undefined || value === null ? '' : (value as string)}
             onChange={(e) => handleChange(name, e.target.value)}
             className="w-full text-sm font-medium p-3 bg-background border border-primary/50 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary shadow-sm"
           />
         ) : (
           <div className={`text-sm font-medium p-3 bg-secondary/30 rounded-lg border border-border ${type === 'number' ? 'font-mono' : ''} ${fullWidth ? 'min-h-[50px]' : ''}`}>
-            {value || <span className="text-muted-foreground italic">-</span>}
+            {value || value === 0 ? value : <span className="text-muted-foreground italic">-</span>}
           </div>
         )}
       </div>
@@ -464,8 +476,9 @@ const GuestDetailsModal = ({ data, onClose, onUpdate, initialEditMode = false, f
                   {renderField("Address", "address", "text", true)}
                   {renderField("Other Persons (Names)", "otherPersons", "text", true)}
 
-                  <div className="grid grid-cols-3 gap-4">
-                    {renderField("Persons Count", "persons", "number")}
+                  <div className="grid grid-cols-4 gap-4">
+                    {renderField("Adults", "adults", "number")}
+                    {renderField("Children", "children", "number")}
                     {renderField("Age", "age", "number")}
                     {renderSearchableDropdown(
                       "ID Proof Type",

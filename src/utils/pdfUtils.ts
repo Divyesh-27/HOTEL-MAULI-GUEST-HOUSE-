@@ -1,3 +1,4 @@
+import { personsForBill } from '@/utils/people';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import mauliLogo from '@/assets/mauli-logo.png';
@@ -128,7 +129,7 @@ export const generateRecordInvoiceHTML = (record: any): string => {
           ${record.occupation ? `<div><strong>Occupation:</strong> ${record.occupation}</div>` : ''}
           ${record.identityProofType ? `<div><strong>ID Proof Type:</strong> ${record.identityProofType}</div>` : ''}
           <div><strong>Room No(s):</strong> ${(record.roomNos || []).join(', ')}</div>
-          <div><strong>No. of Persons:</strong> ${record.persons || 1}</div>
+          <div><strong>No. of Persons:</strong> ${personsForBill(record) || 1}</div>
         </div>
         <div style="width: 40%; text-align: right;">
           <div><strong>Bill No:</strong> ${record.billNo || record.id?.slice(-6) || '-'}</div>

@@ -17,6 +17,13 @@ import { createEmptyDraft, createEmptyRegistrationForm, hasDraftContent, Registr
 
 import { useShallow } from 'zustand/react/shallow';
 import { NumberInput } from '@/components/ui/number-input';
+import { peopleOf, personsForBill } from '@/utils/people';
+
+/** Adults, children and the total `persons` from the form (old drafts have only persons). */
+const peopleFields = (f: { persons?: string; adults?: number; children?: number }) => {
+  const p = peopleOf(f);
+  return { adults: p.adults, children: p.children, persons: String(p.adults + p.children) };
+};
 import { buildNightRates, buildRateSnapshot, getActiveRateMode, getBookingRoomTotal, getRoomRateForMode } from '@/utils/rateModeUtils';
 
 /** Snapshot mode id for hand-typed rates; the phone app uses the same id. */
@@ -174,7 +181,9 @@ const Registration = () => {
         carModel: prefilledRegistration.carModel || '',
         coming: prefilledRegistration.coming || '',
         // Explicitly ensuring stay-specific fields start fresh/empty
-        persons: '',
+        persons: '1',
+        adults: 1,
+        children: 0,
         otherPersons: '',
         age: '',
         going: '',
@@ -372,7 +381,7 @@ const Registration = () => {
       customerGstin: trimmedGstin || undefined,
       mobile: trimmedMobile,
       address: formData.address,
-      persons: formData.persons,
+      ...peopleFields(formData),
       otherPersons: formData.otherPersons, // <--- SAVE NEW FIELD
       age: formData.age,
       coming: formData.coming,
@@ -422,7 +431,7 @@ const Registration = () => {
         guestName: trimmedGuestName,
         mobile: trimmedMobile,
         roomNos: selectedRooms,
-        persons: formData.persons,
+        persons: personsForBill(peopleFields(formData)),
         checkIn: formData.checkIn,
         roomTotal: roomTotal, // Added
         advancePayment: advancePayments[0],
@@ -476,7 +485,8 @@ const Registration = () => {
         'reg-field-checkIn',
         'reg-field-days',
         'reg-field-address',
-        'reg-field-persons',
+        'reg-field-adults',
+        'reg-field-children',
         'reg-field-otherPersons',
         'reg-field-age',
         'reg-field-idProofType',
@@ -546,6 +556,8 @@ const Registration = () => {
                 mobile: '9876543210',
                 address: '123 Fake Street, Dummy City',
                 persons: '2',
+                adults: 2,
+                children: 0,
                 otherPersons: 'Jane Doe',
                 age: '30',
                 coming: 'Mumbai',
@@ -750,16 +762,32 @@ const Registration = () => {
             </div>
 
             {/* --- PERSONS ROW (UPDATED) --- */}
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-4 gap-4">
               <div className="col-span-1">
-                <label className="block text-sm mb-1 font-bold text-foreground">Count</label>
-                <input
-                  id="reg-field-persons"
-                  type="number"
-                  min="1"
-                  placeholder="No."
-                  value={formData.persons}
-                  onChange={(e) => setFormData({ ...formData, persons: e.target.value })}
+                <label className="block text-sm mb-1 font-bold text-foreground">Adults</label>
+                <NumberInput
+                  id="reg-field-adults"
+                  value={peopleFields(formData).adults}
+                  emptyValue={1}
+                  onValueChange={(v) => {
+                    const adults = Math.max(1, Math.floor(v) || 1);
+                    const children = peopleFields(formData).children;
+                    setFormData({ ...formData, adults, children, persons: String(adults + children) });
+                  }}
+                  className="w-full h-10 px-3 rounded text-sm border"
+                />
+              </div>
+              <div className="col-span-1">
+                <label className="block text-sm mb-1 font-bold text-foreground">Children</label>
+                <NumberInput
+                  id="reg-field-children"
+                  value={peopleFields(formData).children}
+                  emptyValue={0}
+                  onValueChange={(v) => {
+                    const children = Math.max(0, Math.floor(v) || 0);
+                    const adults = peopleFields(formData).adults;
+                    setFormData({ ...formData, adults, children, persons: String(adults + children) });
+                  }}
                   className="w-full h-10 px-3 rounded text-sm border"
                 />
               </div>

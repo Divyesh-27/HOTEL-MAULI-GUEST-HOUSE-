@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ImagePlus, Plus, QrCode, Star, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { deleteQr, listQrs, qrImageUrl, saveQr, uploadQrImage, type PaymentQr } from '@/lib/paymentQrs';
+import { getShowQrOnGuestForm, setShowQrOnGuestForm } from '@/lib/onlineBookings';
 
 const inputCls = 'w-full px-3 py-2 rounded-md bg-background border border-border text-sm';
 
@@ -9,8 +10,23 @@ const inputCls = 'w-full px-3 py-2 rounded-md bg-background border border-border
 export const PaymentQrAdmin = () => {
   const [qrs, setQrs] = useState<PaymentQr[]>([]);
   const [edit, setEdit] = useState<PaymentQr | 'new' | null>(null);
+  const [showOnForm, setShowOnForm] = useState<boolean | null>(null);
   const reload = () => void listQrs().then(setQrs);
   useEffect(reload, []);
+  useEffect(() => {
+    void getShowQrOnGuestForm().then(setShowOnForm, () => setShowOnForm(true));
+  }, []);
+  const toggleForm = async (on: boolean) => {
+    const old = showOnForm;
+    setShowOnForm(on);
+    try {
+      await setShowQrOnGuestForm(on);
+      toast.success(on ? "QR shows on the guest's form." : "QR hidden from the guest's form. The guest is asked to pay at the reception.");
+    } catch (e) {
+      setShowOnForm(old);
+      toast.error((e as Error).message);
+    }
+  };
   return (
     <div className="bg-card p-6 rounded-xl border border-border shadow-sm space-y-4">
       <div>
@@ -19,6 +35,13 @@ export const PaymentQrAdmin = () => {
         </h3>
         <p className="text-sm text-muted-foreground mt-1">Shown with "Show payment QR" on New Registration and Billing, on the phones, and on the guest's pay page. The starred one shows first.</p>
       </div>
+      <label className="flex items-center gap-3 rounded-lg border border-border p-3 cursor-pointer">
+        <input type="checkbox" className="h-4 w-4" checked={showOnForm ?? true} disabled={showOnForm === null} onChange={(e) => void toggleForm(e.target.checked)} />
+        <span>
+          <span className="font-semibold block text-sm">Show QR on the guest's form</span>
+          <span className="text-xs text-muted-foreground">The pay page a guest gets with a Reserve booking link. Off: they are asked to pay the advance at the reception.</span>
+        </span>
+      </label>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {qrs.map((q) => (
           <button key={q.id} type="button" onClick={() => setEdit(q)} className="flex items-center gap-3 rounded-lg border border-border p-3 text-left hover:bg-muted">

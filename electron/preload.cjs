@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // --- WhatsApp: open a guest's chat with a message (wa.me links only) ---
   openWhatsApp: (url) => ipcRenderer.invoke('whatsapp:open', url),
+  revealPdf: (filename) => ipcRenderer.invoke('pdf:reveal', filename),
 
   // --- State Key-Value Storage (Zustand persistence) ---
   get: (key) => ipcRenderer.invoke('db:get', key),

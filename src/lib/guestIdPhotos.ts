@@ -161,6 +161,7 @@ export async function archiveGuestIdPhotos(now: Date = new Date()): Promise<numb
       }
       await supabase.from('guest_forms').update({ photos_archived_at: new Date().toISOString() }).eq('id', f.id);
     }
+    await tidyRequestPhotos();
     if (done) console.log(`[GuestID] Saved ${done} guest ID photo(s) on this computer.`);
   } catch (err) {
     console.warn('[GuestID] archive error:', err);
@@ -168,6 +169,35 @@ export async function archiveGuestIdPhotos(now: Date = new Date()): Promise<numb
     running = false;
   }
   return done;
+}
+
+/**
+ * Reserve-link photos (14 Dec 2026). A request that became a booking has a
+ * guest_forms row with the same token, and the loop above keeps its photos.
+ * A request that was declined, cancelled before a hold, or expired never
+ * becomes a stay: its photos are deleted from the cloud, not kept.
+ */
+async function tidyRequestPhotos(): Promise<void> {
+  if (!supabase) return;
+  const { data, error } = await supabase
+    .from('booking_requests')
+    .select('id, token, status, photo_paths')
+    .is('photos_archived_at', null)
+    .in('status', ['expired', 'declined', 'cancelled'])
+    .limit(50);
+  if (error) return; // older cloud without the column
+  for (const r of (data || []) as { id: string; token: string; status: string; photo_paths: string[] | null }[]) {
+    const linked = await supabase.from('guest_forms').select('id').eq('token', r.token).maybeSingle();
+    if (!linked.error && !linked.data) {
+      const ls = await supabase.storage.from(BUCKET).list(r.token);
+      const paths = ls.error ? r.photo_paths || [] : (ls.data || []).map((o) => `${r.token}/${o.name}`);
+      if (paths.length > 0) {
+        const rm = await supabase.storage.from(BUCKET).remove(paths);
+        if (rm.error) continue;
+      }
+    }
+    await supabase.from('booking_requests').update({ photos_archived_at: new Date().toISOString() }).eq('id', r.id);
+  }
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;

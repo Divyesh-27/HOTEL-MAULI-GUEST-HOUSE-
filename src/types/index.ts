@@ -81,6 +81,9 @@ export interface Booking {
   mobile: string;
   address: string;
   persons: string;
+  /** Adults and children (14 Dec 2026). `persons` keeps the total for old bills. */
+  adults?: number;
+  children?: number;
   age: string;
   coming: string;
   going: string;

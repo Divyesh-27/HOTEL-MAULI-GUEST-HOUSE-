@@ -1011,6 +1011,14 @@ function registerIpcHandlers() {
   };
   // Opens a guest's WhatsApp chat (WhatsApp Desktop or web) with a message.
   // Only https://wa.me/<digits>?text=... links are allowed (13 Dec 2026).
+  // Shows a saved bill PDF selected in Explorer, so the desk can drag it into a WhatsApp chat (14 Dec 2026).
+  ipcMain.handle('pdf:reveal', (_e, filename) => {
+    const filePath = getSafeBillingPdfPath(filename);
+    if (!filePath || !fs.existsSync(filePath)) return false;
+    require('electron').shell.showItemInFolder(filePath);
+    return true;
+  });
+
   ipcMain.handle('whatsapp:open', async (_e, url) => {
     if (typeof url !== 'string' || !/^https:\/\/wa\.me\/\d{10,15}(\?text=[^\s]*)?$/.test(url) || url.length > 6000) {
       throw new Error('Not a WhatsApp chat link.');

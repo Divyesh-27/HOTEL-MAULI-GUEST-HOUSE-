@@ -1,3 +1,4 @@
+import { personsForBill } from '@/utils/people';
 import { PaymentQrButton } from '@/components/PaymentQrButton';
 import { useState, useEffect } from 'react';
 import { X, Printer, Plus } from 'lucide-react';
@@ -170,7 +171,7 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
             <div><strong>Mobile:</strong> ${booking.mobile || '-'}</div>
             <div><strong>Address:</strong> ${booking.address}</div>
             ${booking.occupation ? `<div><strong>Occupation:</strong> ${booking.occupation}</div>` : ''}
-            <div><strong>No. of Persons:</strong> ${booking.persons}</div>
+            <div><strong>No. of Persons:</strong> ${personsForBill(booking)}</div>
             ${showOtherPersons && booking.otherPersons ? `
               <div style="margin-top: 5px; font-style: italic; font-size: 10pt;">
                 <strong>Other Guests:</strong> ${booking.otherPersons}

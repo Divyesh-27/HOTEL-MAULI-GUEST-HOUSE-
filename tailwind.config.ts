@@ -94,6 +94,14 @@ export default {
           from: { opacity: "0", transform: "scale(0.95)" },
           to: { opacity: "1", transform: "scale(1)" },
         },
+        "bar-in": {
+          from: { opacity: "0", transform: "scaleX(0.6)" },
+          to: { opacity: "1", transform: "scaleX(1)" },
+        },
+        "pop-up": {
+          from: { opacity: "0", transform: "translateY(12px) scale(0.96)" },
+          to: { opacity: "1", transform: "translateY(0) scale(1)" },
+        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
@@ -101,6 +109,8 @@ export default {
         "fade-in": "fade-in 0.3s ease-out",
         "slide-in": "slide-in 0.3s ease-out",
         "scale-in": "scale-in 0.2s ease-out",
+        "bar-in": "bar-in 0.35s cubic-bezier(.2,.8,.2,1) both",
+        "pop-up": "pop-up 0.22s cubic-bezier(.2,.8,.2,1) both",
       },
     },
   },
