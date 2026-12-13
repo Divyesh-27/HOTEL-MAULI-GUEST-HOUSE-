@@ -9,7 +9,8 @@ import {
   Settings, 
   Users,
   IndianRupee,
-  LogOut
+  LogOut,
+  Globe
 } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 import { SectionType } from '@/types';
@@ -19,6 +20,7 @@ import ConfirmModal from '@/components/modals/ConfirmModal';
 const navItems: { id: SectionType; label: string; icon: typeof LayoutDashboard; color?: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'registration', label: 'New Registration', icon: UserPlus },
+  { id: 'online', label: 'Online Bookings', icon: Globe },
   { id: 'billing', label: 'Billing', icon: FileText },
   { id: 'calendar', label: 'Calendar', icon: Calendar },
   { id: 'room-cards', label: 'Room Cards', icon: LayoutGrid },

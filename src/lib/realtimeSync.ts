@@ -376,7 +376,12 @@ function bookingFieldsFromRow(row: Record<string, any>): Partial<HistoryRecord> 
     version: num(row.version),
     source: row.source,
   };
-  return Object.fromEntries(Object.entries(fields).filter(([, v]) => present(v))) as Partial<HistoryRecord>;
+  const out = Object.fromEntries(Object.entries(fields).filter(([, v]) => present(v))) as Partial<HistoryRecord>;
+  // Booking number, hold and request link: a cleared hold must clear here too.
+  if ('booking_no' in row) out.bookingNo = row.booking_no || undefined;
+  if ('hold_until' in row) out.holdUntil = row.hold_until || undefined;
+  if ('request_id' in row) out.requestId = row.request_id || undefined;
+  return out;
 }
 
 function newBookingDefaults(id: string): Booking {

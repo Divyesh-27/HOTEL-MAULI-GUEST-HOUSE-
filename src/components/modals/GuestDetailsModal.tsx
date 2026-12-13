@@ -16,6 +16,10 @@ interface GuestDetailsModalProps {
 
 import { toLocalDateTimeString } from '@/utils/dateUtils';
 import { NumberInput } from '@/components/ui/number-input';
+import { useShallow } from 'zustand/react/shallow';
+import { BookingMoneyEditor, type MoneyValues } from './BookingMoneyEditor';
+import { getBookingRoomRate } from '@/utils/rateModeUtils';
+import { computeBill, defaultBillOptions } from '@/utils/billCompute';
 import { findFirstConflictDate, stayOverlapMessage } from '@/utils/roomDayStatus';
 export { toLocalDateTimeString };
 
@@ -72,6 +76,23 @@ const GuestDetailsModal = ({ data, onClose, onUpdate, initialEditMode = false, f
   const [validationError, setValidationError] = useState<string | null>(null);
   
   const [formData, setFormData] = useState(() => getNormalizedFormData(data));
+  const rateCtx = useStore(useShallow((s) => ({
+    rooms: s.rooms,
+    bookingRateSnapshots: s.bookingRateSnapshots,
+    invoiceSettings: s.invoiceSettings,
+  })));
+  const isHistoryRecord = Boolean((data as any).checkoutDate);
+  const [money, setMoney] = useState<MoneyValues>(() => {
+    const d = data as Booking;
+    return {
+      rates: Object.fromEntries((d.roomNos || []).map((r) => [r, getBookingRoomRate(d.id, r, { rooms: rateCtx.rooms, bookingRateSnapshots: rateCtx.bookingRateSnapshots })])),
+      advancePayments: [...(d.advancePayments || [])],
+      discount: Number(d.discount) || 0,
+      discountReason: d.discountReason || d.discountNote || '',
+      showDiscountOnInvoice: d.showDiscountOnInvoice ?? true,
+      extras: [...(d.extras || [])],
+    };
+  });
 
   // Update stay length and keep the stored checkout date in step with it.
   const applyStayDays = (val: number) => {
@@ -165,14 +186,76 @@ const GuestDetailsModal = ({ data, onClose, onUpdate, initialEditMode = false, f
       }
     }
 
+    if (money.advancePayments.some((p) => !(Number(p.amount) > 0))) {
+      setValidationError('Every advance needs an amount, or remove it.');
+      return;
+    }
+
     if (onUpdate) {
-      onUpdate({
+      // Rates: hand-typed per-room rates replace the locked snapshot when they changed.
+      const id = (data as Booking).id;
+      const oldSnap = rateCtx.bookingRateSnapshots?.[id];
+      const roomsNow: string[] = formData.roomNos || [];
+      const ratesNow = Object.fromEntries(roomsNow.map((r) => [r, Number(money.rates[r]) || getBookingRoomRate(id, r, { rooms: rateCtx.rooms, bookingRateSnapshots: rateCtx.bookingRateSnapshots })]));
+      const before = Object.fromEntries(roomsNow.map((r) => [r, getBookingRoomRate(id, r, { rooms: rateCtx.rooms, bookingRateSnapshots: rateCtx.bookingRateSnapshots })]));
+      const ratesChanged = roomsNow.some((r) => before[r] !== ratesNow[r]) || (!!oldSnap && Object.keys(oldSnap.rates).length !== roomsNow.length);
+      const snapshot = ratesChanged
+        ? { modeId: 'custom', modeName: 'Custom', rates: ratesNow, created_at: oldSnap?.created_at || new Date().toISOString() }
+        : oldSnap;
+      if (ratesChanged && snapshot) useStore.setState((s) => ({ bookingRateSnapshots: { ...s.bookingRateSnapshots, [id]: snapshot } }));
+
+      let updated: any = {
         ...formData,
         guestName: trimmedName,
         mobile: newMobile,
         customerGstin: (formData.customerGstin || '').trim().toUpperCase(),
+        advancePayments: money.advancePayments,
+        advance: money.advancePayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
+        discount: Number(money.discount) || 0,
+        discountReason: money.discountReason,
+        showDiscountOnInvoice: money.showDiscountOnInvoice,
+        extras: money.extras.filter((x) => x.desc.trim() || Number(x.amt) > 0),
         invoiceHtml: undefined // Invalidate stale cached HTML so updated GSTIN and details render dynamically
-      });
+      };
+
+      // A checked-out bill: recompute its totals the same way checkout does,
+      // but only when something that changes the bill was edited.
+      const orig = data as Booking;
+      const sameJson = (x: unknown, y: unknown) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
+      const billChanged =
+        ratesChanged ||
+        !sameJson(orig.advancePayments, updated.advancePayments) ||
+        Number(orig.discount || 0) !== updated.discount ||
+        !sameJson(orig.extras || [], updated.extras) ||
+        (orig.showDiscountOnInvoice ?? true) !== updated.showDiscountOnInvoice ||
+        orig.checkIn !== updated.checkIn ||
+        Number(orig.days || 1) !== Number(updated.days || 1) ||
+        !sameJson(orig.roomNos, updated.roomNos);
+      if (isHistoryRecord && billChanged) {
+        const nowLocal = toLocalDateTimeString(new Date().toISOString());
+        const opts = {
+          ...defaultBillOptions(updated, rateCtx.invoiceSettings, nowLocal),
+          days: Number(updated.days) || 1,
+          showDiscountOnInvoice: money.showDiscountOnInvoice,
+          discountReason: money.discountReason || 'Normal Discount',
+        };
+        const t = computeBill(updated, opts, {
+          rooms: rateCtx.rooms,
+          invoiceSettings: rateCtx.invoiceSettings,
+          bookingRateSnapshots: { ...rateCtx.bookingRateSnapshots, ...(snapshot ? { [id]: snapshot } : {}) },
+        });
+        updated = {
+          ...updated,
+          finalAmount: t.totalAmount,
+          totalPaid: t.totalAmount,
+          gst_rate: t.gstInfo.gstRate,
+          cgst_amount: t.gstInfo.cgstAmount,
+          sgst_amount: t.gstInfo.sgstAmount,
+          total_gst: t.gstInfo.totalGST,
+          grand_total_with_gst: t.totalAmount,
+        };
+      }
+      onUpdate(updated);
       setIsEditing(false);
       onClose();
     }
@@ -571,10 +654,38 @@ const GuestDetailsModal = ({ data, onClose, onUpdate, initialEditMode = false, f
 
               </div>
             </div>
+
+            {/* Money: rates, advances, discount, extras (13 Dec 2026, like the phone's full edit). */}
+            <div className="mt-8 space-y-3">
+              <h4 className="font-bold text-sm text-primary uppercase border-b border-primary/20 pb-2">
+                Money {isHistoryRecord ? '· saving recalculates this bill' : ''}
+              </h4>
+              <BookingMoneyEditor
+                roomNos={formData.roomNos || []}
+                value={money}
+                onChange={setMoney}
+                editing={isEditing}
+                newReceiptId={(n) => `ADV-${String((data as any).billDate || '').replace(/\//g, '')}-${(data as any).billNo ?? 0}-${n}`}
+              />
+            </div>
           </div>
 
           {/* Footer */}
           <div className="p-4 bg-secondary/50 border-t flex justify-end gap-2">
+            {!isEditing && (data as Booking).isReservation && bookings.some((b) => b.id === data.id) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const reason = window.prompt('Cancel this reservation? It moves to History > Cancelled and can be restored.\n\nReason:', 'Guest cancelled');
+                  if (reason === null) return;
+                  useStore.getState().cancelBooking(data.id, reason.trim() || 'Cancelled at the desk');
+                  onClose();
+                }}
+                className="mr-auto px-4 py-2 rounded border border-destructive text-destructive hover:bg-destructive/10 font-semibold"
+              >
+                Cancel booking
+              </button>
+            )}
             {footerActions}
             <button onClick={onClose} className="px-6 py-2 bg-primary text-primary-foreground rounded hover:bg-primary/90 font-bold shadow-sm">
               Close

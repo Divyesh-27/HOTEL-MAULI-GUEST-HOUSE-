@@ -14,6 +14,7 @@ import {
 import { generateUUID } from '@/lib/uuid';
 import type { RegistrationDraft } from '@/utils/registrationDraft';
 import { getRoomStatusNow, normalizeToDayStr, getCheckoutDayStr } from '@/utils/availabilityUtils';
+import { findFirstConflictDate } from '@/utils/roomDayStatus';
 import { toLocalDateString } from '@/utils/dateUtils';
 import { generateEmployeeCycles, generateSlipNumber, formatDDMMYYYY, attendanceWeight, PAY_BASIS_DAYS, AttendanceMark, findRecordBeforeDate } from '@/utils/salaryCycleUtils';
 import {
@@ -209,6 +210,10 @@ interface StoreState {
   /** `rateSnapshot`: the season or hand-typed rates picked at the desk; the active season's rates when omitted. */
   addBooking: (booking: Booking, rateSnapshot?: BookingRateSnapshot) => void;
   updateBooking: (updatedBooking: Booking) => void;
+  /** Soft-cancels an active booking (History > Cancelled on every device); restorable. */
+  cancelBooking: (id: string, reason: string) => void;
+  /** Puts a cancelled booking back as a reservation. Fails if its rooms are taken now. */
+  restoreCancelledBooking: (id: string) => { success: boolean; error?: string };
   removeBooking: (id: string) => void;
   removeBookingById: (id: string) => void;
   /** Drop a checked-out booking locally only: its cloud row becomes the COMPLETED history row. */
@@ -220,6 +225,8 @@ interface StoreState {
   addHistory: (record: HistoryRecord) => void;
   updateHistory: (updatedRecord: HistoryRecord) => void; // <--- ADDED THIS
   removeHistory: (idOrIndex: string | number) => void;
+  /** Puts a bill from the 30-day Deleted bin back into History, on every device. */
+  restoreDeletedHistory: (id: string) => void;
   removeHistoryById: (id: string) => void;
   clearHistory: () => void;
   
@@ -522,6 +529,39 @@ export const useStore = create<StoreState>()(
         };
       }),
       
+      cancelBooking: (id, reason) => set((state) => {
+        const b = state.bookings.find((x) => x.id === id);
+        if (!b) return {};
+        const now = new Date().toISOString();
+        const stamped = { ...b, updated_at: now, source: 'desktop', version: (b.version || 0) + 1 };
+        pushBookingToCloud(stamped, { status: 'CANCELLED', cancelled_at: now, cancel_reason: reason || 'Cancelled at the desk', hold_until: null });
+        const record = { ...stamped, holdUntil: undefined, cancelledAt: now, cancelReason: reason || 'Cancelled at the desk' } as CancelledBooking;
+        setTimeout(() => pushRevenueForRecord(b), 100);
+        return {
+          bookings: state.bookings.filter((x) => x.id !== id),
+          cancelledBookings: [record, ...(state.cancelledBookings || []).filter((c) => c.id !== id)],
+        };
+      }),
+
+      restoreCancelledBooking: (id) => {
+        const state = get();
+        const c = (state.cancelledBookings || []).find((x) => x.id === id);
+        if (!c) return { success: false, error: 'That cancelled booking is not on this computer.' };
+        for (const roomNo of c.roomNos) {
+          const clash = findFirstConflictDate(roomNo, c.checkIn, c.days || 1, state.bookings);
+          if (clash) return { success: false, error: `Room ${roomNo} is already booked on ${clash.split('-').reverse().join('-')}. Change the other booking first.` };
+        }
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { cancelledAt: _a, cancelReason: _r, ...rest } = c;
+        const restored: Booking = { ...rest, isReservation: true, updated_at: new Date().toISOString(), source: 'desktop', version: (c.version || 0) + 1 };
+        pushBookingToCloud(restored, { status: 'RESERVED', cancelled_at: null, cancel_reason: null });
+        set({
+          bookings: [...state.bookings, restored],
+          cancelledBookings: (state.cancelledBookings || []).filter((x) => x.id !== id),
+        });
+        return { success: true };
+      },
+
       removeBooking: (id) => set((state) => {
         deleteBookingFromCloud(id);
         const gone = state.bookings.find((b) => b.id === id);
@@ -609,11 +649,34 @@ export const useStore = create<StoreState>()(
         };
       }),
       
-      removeHistory: (idOrIndex) => set((state) => ({
-        history: typeof idOrIndex === 'string'
-          ? state.history.filter((h) => h.id !== idOrIndex)
-          : state.history.filter((_, i) => i !== idOrIndex)
-      })),
+      // Deleting a bill moves it to the 30-day Deleted bin on every device
+      // (13 Dec 2026, like the phone). It can be restored until then.
+      removeHistory: (idOrIndex) => set((state) => {
+        const rec = typeof idOrIndex === 'string' ? state.history.find((h) => h.id === idOrIndex) : state.history[idOrIndex];
+        if (!rec) return {};
+        const now = new Date().toISOString();
+        const stamped = { ...rec, updated_at: now, source: 'desktop', version: (rec.version || 0) + 1 };
+        pushHistoryToCloud(stamped, { status: 'DELETED', deleted_at: now });
+        setTimeout(() => pushRevenueForRecord(rec), 100);
+        return {
+          history: state.history.filter((h) => h.id !== rec.id),
+          deletedHistory: [{ ...stamped, deletedAt: now }, ...(state.deletedHistory || []).filter((d) => d.id !== rec.id)],
+        };
+      }),
+
+      restoreDeletedHistory: (id) => set((state) => {
+        const d = (state.deletedHistory || []).find((x) => x.id === id);
+        if (!d) return {};
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { deletedAt: _gone, ...rec } = d;
+        const stamped = { ...rec, updated_at: new Date().toISOString(), source: 'desktop', version: (rec.version || 0) + 1 };
+        pushHistoryToCloud(stamped, { status: 'COMPLETED', deleted_at: null });
+        setTimeout(() => pushRevenueForRecord(stamped), 100);
+        return {
+          history: [stamped, ...state.history.filter((h) => h.id !== id)],
+          deletedHistory: (state.deletedHistory || []).filter((x) => x.id !== id),
+        };
+      }),
 
       removeHistoryById: (id) => set((state) => ({
         history: state.history.filter((h) => h.id !== id)

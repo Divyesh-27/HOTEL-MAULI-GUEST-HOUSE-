@@ -1009,6 +1009,16 @@ function registerIpcHandlers() {
   const secureAvailable = () => {
     try { return safeStorage.isEncryptionAvailable(); } catch { return false; }
   };
+  // Opens a guest's WhatsApp chat (WhatsApp Desktop or web) with a message.
+  // Only https://wa.me/<digits>?text=... links are allowed (13 Dec 2026).
+  ipcMain.handle('whatsapp:open', async (_e, url) => {
+    if (typeof url !== 'string' || !/^https:\/\/wa\.me\/\d{10,15}(\?text=[^\s]*)?$/.test(url) || url.length > 6000) {
+      throw new Error('Not a WhatsApp chat link.');
+    }
+    await require('electron').shell.openExternal(url);
+    return true;
+  });
+
   ipcMain.handle('secure:available', () => secureAvailable());
   ipcMain.handle('secure:get', (_e, key) => {
     if (!secureAvailable()) return null;

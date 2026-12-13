@@ -3,6 +3,7 @@ import { useStore } from '@/store/useStore';
 import { useShallow } from 'zustand/react/shallow';
 import Layout from '@/components/layout/Layout';
 import Dashboard from '@/components/sections/Dashboard';
+import OnlineBookings from '@/components/sections/OnlineBookings';
 import Registration from '@/components/sections/Registration';
 import Billing from '@/components/sections/Billing';
 import Calendar from '@/components/sections/Calendar';
@@ -58,6 +59,8 @@ const Index = () => {
         return <Dashboard />;
       case 'registration':
         return <Registration />;
+      case 'online':
+        return <OnlineBookings />;
       case 'billing':
         return <Billing />;
       case 'calendar':

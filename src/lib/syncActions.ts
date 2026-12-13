@@ -60,7 +60,8 @@ export async function uploadBase64ToStorage(bucket: string, path: string, base64
 // BOOKINGS & HISTORY
 // ============================================================
 
-export async function pushBookingToCloud(booking: Booking) {
+/** `extra` overrides columns, e.g. { status: 'CANCELLED', cancelled_at, cancel_reason }. */
+export async function pushBookingToCloud(booking: Booking, extra: Record<string, unknown> = {}) {
   try {
     const snap = useStore.getState().bookingRateSnapshots?.[booking.id];
     const record = {
@@ -106,6 +107,10 @@ export async function pushBookingToCloud(booking: Booking) {
       grand_total_with_gst: booking.grand_total_with_gst ?? null,
       identity_proof_url: null, // ID proofs stay local only
       digital_signature_url: httpUrlOrNull(booking.digitalSignatureUrl),
+      booking_no: booking.bookingNo || null,
+      hold_until: booking.holdUntil || null,
+      request_id: booking.requestId || null,
+      ...extra,
       updated_at: new Date().toISOString(),
       version: (booking.version || 0) + 1,
       source: 'desktop',
@@ -125,7 +130,8 @@ export async function deleteBookingFromCloud(localId: string) {
   }
 }
 
-export async function pushHistoryToCloud(record: HistoryRecord) {
+/** `extra` overrides columns, e.g. { status: 'DELETED', deleted_at }. */
+export async function pushHistoryToCloud(record: HistoryRecord, extra: Record<string, unknown> = {}) {
   try {
     const snap = useStore.getState().bookingRateSnapshots?.[record.id];
     const payload = {
@@ -178,7 +184,7 @@ export async function pushHistoryToCloud(record: HistoryRecord) {
       source: 'desktop',
     };
 
-    enqueueSync('bookings', record.id, 'UPSERT', payload);
+    enqueueSync('bookings', record.id, 'UPSERT', { ...payload, ...extra });
   } catch (err) {
     console.error('[SyncActions] pushHistoryToCloud error:', err);
   }

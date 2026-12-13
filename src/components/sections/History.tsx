@@ -6,18 +6,22 @@ import GuestDetailsModal from '@/components/modals/GuestDetailsModal';
 import BillingModal from './BillingModal'; // Reuse BillingModal for re-printing
 import InvoicePreviewModal from '@/components/modals/InvoicePreviewModal';
 import ConfirmModal from '@/components/modals/ConfirmModal';
-import { deleteBookingFromCloud } from '@/lib/syncActions';
 import { downloadInvoicePDF, generateRecordInvoiceHTML, viewInvoicePDF } from '@/utils/pdfUtils';
 import { formatDisplayDateTime } from '@/utils/dateUtils';
 
 import { useShallow } from 'zustand/react/shallow';
 
 const History = () => {
-  const { history, removeHistory, updateHistory } = useStore(useShallow(state => ({
+  const { history, removeHistory, updateHistory, cancelledBookings, deletedHistory, restoreCancelledBooking, restoreDeletedHistory } = useStore(useShallow(state => ({
     history: state.history,
     removeHistory: state.removeHistory,
-    updateHistory: state.updateHistory
+    updateHistory: state.updateHistory,
+    cancelledBookings: state.cancelledBookings || [],
+    deletedHistory: state.deletedHistory || [],
+    restoreCancelledBooking: state.restoreCancelledBooking,
+    restoreDeletedHistory: state.restoreDeletedHistory,
   })));
+  const [view, setView] = useState<'history' | 'cancelled' | 'deleted'>('history');
   const [searchTerm, setSearchTerm] = useState('');
   const [viewDetails, setViewDetails] = useState<HistoryRecord | null>(null);
   const [editDetails, setEditDetails] = useState<HistoryRecord | null>(null);
@@ -82,8 +86,45 @@ const History = () => {
         />
       </div>
 
+      {/* Checked out / Cancelled / Deleted (13 Dec 2026, like the phone) */}
+      <div className="flex gap-2">
+        {([
+          ['history', `Checked out (${history.length})`],
+          ['cancelled', `Cancelled (${cancelledBookings.length})`],
+          ['deleted', `Deleted, 30 days (${deletedHistory.length})`],
+        ] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setView(id)}
+            className={`px-4 py-2 rounded-lg text-sm font-semibold border ${view === id ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view !== 'history' && (
+        <BinTable
+          kind={view}
+          rows={(view === 'cancelled' ? cancelledBookings : deletedHistory)
+            .filter((r) => {
+              const term = searchTerm.trim().toLowerCase();
+              return !term || (r.guestName || '').toLowerCase().includes(term) || (r.mobile || '').includes(term) || (r.roomNos || []).some((x) => x.toLowerCase().includes(term));
+            })}
+          onRestore={(id) => {
+            if (view === 'cancelled') {
+              const res = restoreCancelledBooking(id);
+              if (!res.success) alert(res.error);
+            } else {
+              restoreDeletedHistory(id);
+            }
+          }}
+        />
+      )}
+
       {/* History Table */}
-      <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
+      <div className={`bg-card rounded-xl shadow-sm border border-border overflow-hidden ${view === 'history' ? '' : 'hidden'}`}>
         <div className="p-6 border-b border-border bg-secondary/50 flex justify-between items-center">
           <h3 className="font-bold text-lg text-foreground">Stay History</h3>
           <span className="text-xs font-bold text-muted-foreground bg-background px-3 py-1 rounded-full border">
@@ -235,14 +276,13 @@ const History = () => {
       {/* Confirm Delete Modal */}
       <ConfirmModal
         isOpen={confirmDeleteId !== null}
-        title="Delete History Record"
-        message="Are you sure you want to delete this stay record? This cannot be undone and will remove it from cloud sync."
+        title="Delete this bill?"
+        message="It moves to the Deleted tab on every device and can be restored for 30 days. After that it is removed for good."
         variant="danger"
-        confirmText="Delete Record"
+        confirmText="Move to Deleted"
         onConfirm={() => {
           if (confirmDeleteId !== null) {
             removeHistory(confirmDeleteId);
-            deleteBookingFromCloud(confirmDeleteId);
             setConfirmDeleteId(null);
           }
         }}
@@ -253,3 +293,59 @@ const History = () => {
 };
 
 export default History;
+
+/** Cancelled bookings and the 30-day Deleted bin, each with Restore. */
+function BinTable({ kind, rows, onRestore }: { kind: 'cancelled' | 'deleted'; rows: any[]; onRestore: (id: string) => void }) {
+  return (
+    <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
+      <div className="p-6 border-b border-border bg-secondary/50">
+        <h3 className="font-bold text-lg text-foreground">{kind === 'cancelled' ? 'Cancelled bookings' : 'Deleted bills'}</h3>
+        <p className="text-sm text-muted-foreground">
+          {kind === 'cancelled'
+            ? 'Reservations cancelled on any device, or never checked in within 7 days. Restore puts them back as reservations.'
+            : 'Bills deleted on any device. Restore puts them back in History; after 30 days they are removed for good.'}
+        </p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left">
+          <thead className="bg-secondary text-muted-foreground text-xs uppercase font-bold border-b border-border">
+            <tr>
+              <th className="px-4 py-3">Guest</th>
+              <th className="px-4 py-3">Room(s)</th>
+              <th className="px-4 py-3">Check-in</th>
+              <th className="px-4 py-3">{kind === 'cancelled' ? 'Cancelled' : 'Deleted'}</th>
+              <th className="px-4 py-3">{kind === 'cancelled' ? 'Reason' : 'Bill'}</th>
+              <th className="px-4 py-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">Nothing here.</td>
+              </tr>
+            )}
+            {rows.map((r) => (
+              <tr key={r.id} className="border-b border-border hover:bg-muted/40">
+                <td className="px-4 py-3">
+                  <div className="font-semibold">{r.guestName || 'Guest'}</div>
+                  <div className="text-xs text-muted-foreground">{r.mobile}</div>
+                </td>
+                <td className="px-4 py-3">{(r.roomNos || []).join(', ')}</td>
+                <td className="px-4 py-3 text-sm">{formatDisplayDateTime(r.checkIn)}</td>
+                <td className="px-4 py-3 text-sm">{formatDisplayDateTime(kind === 'cancelled' ? r.cancelledAt : r.deletedAt)}</td>
+                <td className="px-4 py-3 text-sm">
+                  {kind === 'cancelled' ? r.cancelReason || '-' : `₹${Number(r.finalAmount || r.grand_total_with_gst || 0).toLocaleString('en-IN')}`}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <button type="button" onClick={() => onRestore(r.id)} className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold">
+                    Restore
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

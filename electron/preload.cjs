@@ -4,6 +4,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // --- Window focus restore (after native alert/confirm) ---
   refocusWindow: () => ipcRenderer.send('window:refocus'),
 
+  // --- WhatsApp: open a guest's chat with a message (wa.me links only) ---
+  openWhatsApp: (url) => ipcRenderer.invoke('whatsapp:open', url),
+
   // --- State Key-Value Storage (Zustand persistence) ---
   get: (key) => ipcRenderer.invoke('db:get', key),
   set: (key, value) => ipcRenderer.invoke('db:set', key, value),
