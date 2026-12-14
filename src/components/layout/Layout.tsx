@@ -2,6 +2,7 @@ import { ReactNode } from 'react';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import { AddFab } from '@/components/AddFab';
+import { CheckoutFirstWatcher } from '@/components/CheckoutFirstWatcher';
 
 interface LayoutProps {
   children: ReactNode;
@@ -18,6 +19,7 @@ const Layout = ({ children }: LayoutProps) => {
         </div>
       </main>
       <AddFab />
+      <CheckoutFirstWatcher />
       {/* Print container - hidden on screen */}
       <div id="printable-area" className="hidden print:block" />
     </div>

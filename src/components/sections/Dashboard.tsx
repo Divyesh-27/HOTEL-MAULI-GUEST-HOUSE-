@@ -1,12 +1,13 @@
 import { confirmMissingDetails } from '@/utils/checkInReminder';
-import { useState } from 'react'; // Added useState
+import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '@/store/useStore';
-import { Bed, CheckCircle, Sparkles, Wrench, CalendarClock, Edit } from 'lucide-react'; // Added Edit icon
+import { Bed, CheckCircle, Sparkles, Wrench, CalendarClock, Edit, LogOut, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import GuestDetailsModal from '../modals/GuestDetailsModal'; // Import the Modal
 import { Booking } from '@/types';
 import { toast } from 'sonner';
-import { normalizeToDayStr, getCheckoutDayStr } from '@/utils/availabilityUtils';
+import { normalizeToDayStr, getCheckoutDayStr, getCheckoutFirst, checkoutTimeLabel, isStayDueOut } from '@/utils/availabilityUtils';
+import { useCheckoutPolicy } from '@/lib/appSettings';
 
 import { useShallow } from 'zustand/react/shallow';
 import { getActiveRateMode, getRoomRateForMode } from '@/utils/rateModeUtils';
@@ -42,6 +43,18 @@ const Dashboard = () => {
   const available = getAvailableRooms().length;
   const maintenance = Object.values(roomStatus).filter(s => s === 'maintenance').length;
   const cleaning = Object.values(roomStatus).filter(s => s === 'cleaning').length;
+
+  // Checkout first (14 Dec 2026): still in after the checkout time, past the checkout day, or the next guest is due.
+  // The rooms stay counted as occupied too. Re-checked every minute so rooms appear at the checkout time.
+  const policy = useCheckoutPolicy();
+  const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000));
+  useEffect(() => {
+    const t = setInterval(() => setMinute(Math.floor(Date.now() / 60_000)), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const checkoutFirst = useMemo(() => getCheckoutFirst(bookings, new Date(), policy), [bookings, policy, minute]);
+  const checkoutFirstRooms = useMemo(() => new Set(checkoutFirst.map((c) => c.roomNo)), [checkoutFirst]);
+  const [showCheckoutFirst, setShowCheckoutFirst] = useState(true);
 
   const stats = [
     { id: 'occupied', label: 'Occupied', count: occupied, icon: Bed, color: 'text-status-occupied', borderColor: 'hover:border-status-occupied' },
@@ -96,7 +109,8 @@ const Dashboard = () => {
       if (!b.roomNos.includes(roomNo)) return false;
       const bIn = normalizeToDayStr(b.checkIn);
       const bOut = getCheckoutDayStr(b.checkIn, b.days || 1);
-      return todayStr >= bIn && todayStr < bOut;
+      // A guest past their checkout day who is still in counts too.
+      return (todayStr >= bIn && todayStr < bOut) || isStayDueOut(b, todayStr);
     });
   };
 
@@ -122,7 +136,20 @@ const Dashboard = () => {
   return (
     <div className="animate-fade-in relative">
       {/* Stats Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-4 mb-8">
+        <div
+          onClick={() => setShowCheckoutFirst((v) => !v)}
+          className={cn('stat-card hover:border-amber-500', checkoutFirst.length > 0 && 'border-amber-500/70 bg-amber-500/5')}
+          title={policy.enabled ? `Guests still in after ${checkoutTimeLabel(policy.time)} on their last day, past their checkout day, or with the next guest due` : 'Guests past their checkout day, or with the next guest due'}
+        >
+          <div className="flex justify-between items-center">
+            <div>
+              <p className="text-xs text-muted-foreground uppercase font-bold">Checkout first</p>
+              <p className={cn('text-3xl font-bold text-amber-500', checkoutFirst.length > 0 && 'animate-pulse')}>{checkoutFirstRooms.size}</p>
+            </div>
+            <LogOut className="w-8 h-8 opacity-30 text-amber-500" />
+          </div>
+        </div>
         {stats.map((stat) => (
           <div
             key={stat.id}
@@ -139,6 +166,44 @@ const Dashboard = () => {
           </div>
         ))}
       </div>
+
+      {/* Checkout first list */}
+      {showCheckoutFirst && checkoutFirst.length > 0 && (
+        <div className="mb-6 overflow-hidden rounded-xl border border-amber-500/50 bg-amber-500/5 animate-fade-in">
+          <div className="flex items-center gap-2 px-4 pt-3 pb-1 text-sm font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">
+            <LogOut className="w-4 h-4" /> Checkout first
+            <span className="ml-auto text-xs font-normal normal-case text-muted-foreground">
+              {policy.enabled ? `Checkout time ${checkoutTimeLabel(policy.time)} · change in Admin → Season Rates` : 'Checkout time off · Admin → Season Rates'}
+            </span>
+          </div>
+          {checkoutFirst.map((c) => (
+            <button
+              key={`${c.roomNo}:${c.staying.id}`}
+              type="button"
+              onClick={() => {
+                setSelectedBooking(c.staying);
+                setShowDetailsModal(true);
+              }}
+              className="flex w-full items-center gap-3 border-t border-amber-500/20 px-4 py-3 text-left first:border-t-0 hover:bg-amber-500/10 transition-colors"
+            >
+              <span className="flex h-11 w-14 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-lg font-bold tabular-nums">{c.roomNo}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{c.staying.guestName} not checked out</span>
+                <span className="block truncate text-sm text-muted-foreground">
+                  {[
+                    c.overdueDays > 0 ? `${c.overdueDays} day${c.overdueDays === 1 ? '' : 's'} overdue` : c.pastTime ? `Checkout time ${checkoutTimeLabel(policy.time)} passed` : '',
+                    c.arriving ? `${c.arriving.guestName} arrives ${normalizeToDayStr(c.arriving.checkIn).split('-').reverse().join('-')}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </span>
+              <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">Open to bill & check out</span>
+              <ChevronRight className="w-4 h-4 text-muted-foreground" />
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Room Grid */}
       <div className="bg-card rounded-xl shadow-sm border border-border p-6">
@@ -211,9 +276,14 @@ const Dashboard = () => {
                         className={cn(
                           'room-card animate-scale-in group relative', // Added group and relative
                           `room-card-${status}`,
-                          (status === 'cleaning' || status === 'reserved' || status === 'occupied') && 'cursor-pointer hover:scale-105'
+                          (status === 'cleaning' || status === 'reserved' || status === 'occupied') && 'cursor-pointer hover:scale-105',
+                          checkoutFirstRooms.has(room.roomNo) && 'ring-2 ring-amber-500 ring-offset-1 ring-offset-background'
                         )}
+                        title={checkoutFirstRooms.has(room.roomNo) ? 'Checkout first: guest still in' : undefined}
                       >
+                        {checkoutFirstRooms.has(room.roomNo) && (
+                          <span className="absolute left-2 top-2 h-2 w-2 rounded-full bg-amber-500 animate-pulse" aria-hidden />
+                        )}
                         {/* Edit Button for Occupied Rooms */}
                         {status === 'occupied' && (
                           <button
