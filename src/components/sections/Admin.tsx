@@ -1,3 +1,4 @@
+import { PhonePrintingCard } from '@/components/admin/PhonePrintingCard';
 import { useState, FormEvent, useEffect } from 'react';
 import { Trash2, Settings as SettingsIcon, Building2, Check, AlertCircle, Save, Percent, FileText, Edit2, X, Users, Plus, Tag, Download, RefreshCw, CheckCircle, Loader2 } from 'lucide-react';
 import { useStore } from '@/store/useStore';
@@ -561,6 +562,7 @@ const Admin = () => {
         <div className="space-y-6">
         <AppearanceCard />
         <CloudSyncCard />
+        <PhonePrintingCard />
         <form onSubmit={handleSaveSettings} className="space-y-6">
           
           {/* Header & Success Banner */}

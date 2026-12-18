@@ -1,3 +1,4 @@
+import { startPhonePrinting } from '@/lib/printJobs';
 /**
  * Supabase Realtime Synchronization Bridge — Phase 3
  * 
@@ -306,6 +307,7 @@ export function subscribeToRealtime() {
         void uploadAllStaffOnce();
         purgeLocalDeletedBin();
         startGuestIdPhotoArchive();
+        startPhonePrinting();
       }
     });
 }

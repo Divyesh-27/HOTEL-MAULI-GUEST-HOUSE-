@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pdfExists: (filename) => ipcRenderer.invoke('pdf:exists', filename),
   pdfOpen: (filename) => ipcRenderer.invoke('pdf:open', filename),
   printPreview: (htmlContent) => ipcRenderer.invoke('print:preview', htmlContent),
+  printList: () => ipcRenderer.invoke('print:list'),
+  printSilent: (args) => ipcRenderer.invoke('print:silent', args),
 
   // --- Secure store (safeStorage) ---
   secureAvailable: () => ipcRenderer.invoke('secure:available'),

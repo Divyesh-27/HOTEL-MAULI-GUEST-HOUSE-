@@ -934,6 +934,67 @@ function registerIpcHandlers() {
     }
   });
 
+  // --- Silent printing for phone print jobs (18 Dec 2026) ---
+  // The printers Windows knows, for the "prints for the phones" setting.
+  ipcMain.handle('print:list', async () => {
+    try {
+      const target = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      if (!target) return [];
+      const list = await target.webContents.getPrintersAsync();
+      return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!p.isDefault }));
+    } catch (err) {
+      log.warn('[IPC print:list] failed:', err?.message || err);
+      return [];
+    }
+  });
+
+  // Prints an HTML page (A4) on a printer with no dialog. Used for phone print jobs.
+  // The page is written to a temp file first: phone PDFs become large images.
+  let silentBusy = Promise.resolve();
+  ipcMain.handle('print:silent', (_event, args) => {
+    const run = async () => {
+      const html = typeof args?.html === 'string' ? args.html : '';
+      if (!html) return { success: false, error: 'Nothing to print' };
+      const copies = Math.min(5, Math.max(1, Number(args?.copies) || 1));
+      const tmp = path.join(app.getPath('temp'), `lodge-print-${Date.now()}-${Math.random().toString(36).slice(2)}.html`);
+      fs.writeFileSync(tmp, html, 'utf8');
+      const win = new BrowserWindow({ show: false, width: 900, height: 1200, webPreferences: { nodeIntegration: false, contextIsolation: true, javascript: false } });
+      try {
+        await win.loadFile(tmp);
+        const printers = await win.webContents.getPrintersAsync();
+        let deviceName;
+        const wanted = typeof args?.printerName === 'string' ? args.printerName.trim() : '';
+        if (wanted) {
+          const found = printers.find((p) => p.name.toLowerCase() === wanted.toLowerCase());
+          if (!found) return { success: false, error: `Printer "${wanted}" is not connected` };
+          deviceName = found.name;
+        } else {
+          const def = printers.find((p) => p.isDefault);
+          if (!def) return { success: false, error: 'No default printer on this PC' };
+          deviceName = def.name;
+        }
+        const result = await new Promise((resolve) => {
+          win.webContents.print(
+            { silent: true, deviceName, printBackground: true, copies, pageSize: 'A4', margins: { marginType: 'default' } },
+            (ok, reason) => resolve(ok ? { success: true, printer: deviceName } : { success: false, error: reason || 'Print failed', printer: deviceName }),
+          );
+        });
+        log.info('[IPC print:silent]', JSON.stringify(result));
+        return result;
+      } catch (err) {
+        log.error('[IPC print:silent] error:', err);
+        return { success: false, error: err?.message || String(err) };
+      } finally {
+        if (!win.isDestroyed()) win.destroy();
+        fs.unlink(tmp, () => {});
+      }
+    };
+    // One job at a time, so two phones printing together don't mix pages.
+    const next = silentBusy.then(run, run);
+    silentBusy = next.then(() => undefined, () => undefined);
+    return next;
+  });
+
   let activePrintPreviewWindow = null;
 
   ipcMain.handle('print:preview', (_event, htmlContent) => {
