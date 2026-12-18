@@ -213,6 +213,10 @@ export function subscribeToRealtime() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'salary_payments' }, onStaffChange('salary_payments'))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'staff_roles' }, onStaffChange('staff_roles'))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'shifts' }, onStaffChange('shifts'))
+    // Staff deleted for good on another device (18 Dec 2026)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'staff_tombstones' }, (p: any) => {
+      if (p.new?.employee_id) useStore.getState().purgeEmployeeLocal(p.new.employee_id);
+    })
     // 6. Invoice Settings changes
     .on('postgres_changes', { event: '*', schema: 'public', table: 'invoice_settings' }, (payload) => {
       const { eventType, new: newRow } = payload;
@@ -783,6 +787,14 @@ async function runCatchUp() {
     staff.forEach((res, i) => {
       if (!res.error) (res.data || []).forEach(r => applyStaffRow(STAFF_TABLES[i], r));
     });
+    // Anyone deleted for good while this computer was off goes from here too.
+    const tombs = await supabase.from('staff_tombstones').select('employee_id');
+    if (!tombs.error) {
+      const local = new Set(useStore.getState().employees.map(e => e.id));
+      (tombs.data || []).forEach((t: { employee_id: string }) => {
+        if (local.has(t.employee_id)) useStore.getState().purgeEmployeeLocal(t.employee_id);
+      });
+    }
     if (!modes.error && !modeRates.error && staff.every(r => !r.error)) localStorage.setItem(STAFF_CATCH_UP_KEY, startedAt);
     localStorage.setItem(LAST_CATCH_UP_KEY, startedAt);
     const n = (statuses.data?.length || 0) + (bookings.data?.length || 0);

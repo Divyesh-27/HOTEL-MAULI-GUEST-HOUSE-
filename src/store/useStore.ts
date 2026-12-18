@@ -271,6 +271,8 @@ interface StoreState {
    */
   changeJoiningDate: (id: string, newDate: string, reason: string) => { success: boolean; error?: string };
   softDeleteEmployee: (id: string) => void;
+  /** Removes a person and everything about them on this PC (18 Dec 2026). The cloud part is deleteEmployeeEverywhere. */
+  purgeEmployeeLocal: (id: string) => void;
   /** status null = unmark (the day is no longer counted either way). */
   markAttendance: (employeeId: string, date: string, status: AttendanceMark | null) => void;
   /** Marks only active employees still unmarked on `date`; returns how many were marked. */
@@ -908,6 +910,22 @@ export const useStore = create<StoreState>()(
         const emp3 = get().employees.find(e => e.id === id);
         if (emp3) void pushEmployeeToCloud(emp3);
         return { success: true };
+      },
+
+      purgeEmployeeLocal: (id) => {
+        set((state) => {
+          const paymentIds = new Set((state.salaryPayments || []).filter((p) => p.employeeId === id).map((p) => p.id));
+          return {
+            employees: state.employees.filter((e) => e.id !== id),
+            attendance: state.attendance.filter((a) => a.employeeId !== id),
+            salaryAdvances: (state.salaryAdvances || []).filter((a) => a.employeeId !== id),
+            borrows: (state.borrows || []).filter((b) => b.employeeId !== id),
+            salaryAdjustments: (state.salaryAdjustments || []).filter((a) => a.employeeId !== id),
+            salaryPayments: (state.salaryPayments || []).filter((p) => p.employeeId !== id),
+            salaryDeductionLedger: (state.salaryDeductionLedger || []).filter((l) => !paymentIds.has(l.salaryPaymentId)),
+            salaryAuditLog: (state.salaryAuditLog || []).filter((e) => e.employeeId !== id),
+          };
+        });
       },
 
       softDeleteEmployee: (id) => {

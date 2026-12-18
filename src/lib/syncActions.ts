@@ -7,7 +7,8 @@
  */
 import { parseRevenueDate } from '@/utils/revenueDate';
 import { enqueueSync } from '@/lib/syncEngine';
-import { uploadMediaToCloud } from '@/lib/supabaseBridge';
+import { supabase, uploadMediaToCloud } from '@/lib/supabaseBridge';
+import { getDesktopDeviceId } from '@/lib/deviceId';
 import { useStore } from '@/store/useStore';
 import {
   Booking, HistoryRecord, InvoiceSettings,
@@ -887,4 +888,15 @@ export async function uploadAllStaffOnce() {
 // Expose for one-time console call: window.syncAllStaffDataToCloud()
 if (typeof window !== 'undefined') {
   (window as any).syncAllStaffDataToCloud = syncAllStaffDataToCloud;
+}
+
+/**
+ * Deletes a person and everything about them in the cloud (18 Dec 2026, the
+ * owner's choice). One call, all or nothing; a tombstone stops an offline
+ * device from bringing them back. Needs the internet.
+ */
+export async function deleteEmployeeEverywhere(id: string): Promise<void> {
+  if (!supabase) throw new Error('Cloud sign-in is not set up on this computer.');
+  const { error } = await supabase.rpc('delete_employee_everything', { p_id: id, p_device: getDesktopDeviceId() });
+  if (error) throw new Error(/fetch|network/i.test(error.message) ? 'No internet. Deleting staff needs the internet.' : error.message);
 }

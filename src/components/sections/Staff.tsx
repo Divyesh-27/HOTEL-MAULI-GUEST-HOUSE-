@@ -1,5 +1,7 @@
 import { simpleSlipFrom, simpleSlipHtml } from '@/utils/salarySlipSimple';
-import { useState, useEffect, useMemo, ChangeEvent } from 'react';
+import { DayPanel, NameStrip, registerRows, SalaryRegister, StaffCalendar, StaffList, TodayStrip } from './StaffBoard';
+import { deleteEmployeeEverywhere } from '@/lib/syncActions';
+import { useState, useEffect, useMemo, useRef, ChangeEvent } from 'react';
 import { 
   Users, Check, X, Calendar as CalendarIcon, ChevronLeft, ChevronRight, 
   Lock, Unlock, IndianRupee, Plus, Trash2, Edit2, 
@@ -62,6 +64,7 @@ const Staff = () => {
     finalSettlement,
     salaryAuditLog,
     resolveOwedDebt,
+    purgeEmployeeLocal,
   } = useStore(useShallow(state => ({
     staffRoles: state.staffRoles,
     shifts: state.shifts,
@@ -96,6 +99,7 @@ const Staff = () => {
     finalSettlement: state.finalSettlement,
     salaryAuditLog: state.salaryAuditLog,
     resolveOwedDebt: state.resolveOwedDebt,
+    purgeEmployeeLocal: state.purgeEmployeeLocal,
   })));
 
   // Today string
@@ -461,428 +465,163 @@ const Staff = () => {
     return false;
   }, [currentUser, appRoles]);
 
+  // --- STAFF BOARD (18 Dec 2026) ---
+  const todayMarks = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const a of attendance) if (a.date === todayStr && !a.deleted_at) m.set(a.employeeId, a.status);
+    return m;
+  }, [attendance, todayStr]);
+
+  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const selectedDayMark = useMemo(() => {
+    if (!selectedEmployee) return null;
+    return attendance.find(a => a.employeeId === selectedEmployee.id && a.date === selectedDate && !a.deleted_at)?.status ?? null;
+  }, [attendance, selectedEmployee, selectedDate]);
+  const selectedDayAdvances = useMemo(() => {
+    if (!selectedEmployee) return [];
+    return salaryAdvances.filter(a => a.employeeId === selectedEmployee.id && !a.deleted_at && a.kind !== 'debt' && a.status !== 'Voided' && (a.transactionDate || a.date) === selectedDate);
+  }, [salaryAdvances, selectedEmployee, selectedDate]);
+  const registerRowsForSelected = useMemo(() => {
+    if (!selectedEmployee) return [];
+    return registerRows(selectedEmployee, employeeCycles, attendance, salaryAdvances, salaryAdjustments || [], todayStr);
+  }, [selectedEmployee, employeeCycles, attendance, salaryAdvances, salaryAdjustments, todayStr]);
+
+  // Today's quick buttons: press the same mark again to clear it.
+  const handleQuickMark = (emp: Employee, mark: AttendanceMark) => {
+    const cur = normalizeAttendanceStatus(todayMarks.get(emp.id));
+    markAttendance(emp.id, todayStr, cur === mark ? null : mark);
+  };
+
+  // "Mark everyone present" with a few seconds to undo.
+  const [allPresentUndo, setAllPresentUndo] = useState<string[] | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleAllPresent = () => {
+    const ids = activeEmployees.filter(e => todayStr >= e.joiningDate && !todayMarks.has(e.id)).map(e => e.id);
+    if (!ids.length) { toast.info('Everyone already has a mark for today.'); return; }
+    ids.forEach(id => markAttendance(id, todayStr, 'Present'));
+    setAllPresentUndo(ids);
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = setTimeout(() => setAllPresentUndo(null), 8000);
+  };
+  const handleUndoAllPresent = () => {
+    (allPresentUndo || []).forEach(id => markAttendance(id, todayStr, null));
+    setAllPresentUndo(null);
+  };
+
+  // Delete a person and everything about them, here and in the cloud.
+  const handleDeleteEverything = async () => {
+    if (!selectedEmployee) return;
+    const emp = selectedEmployee;
+    try {
+      await deleteEmployeeEverywhere(emp.id);
+      purgeEmployeeLocal(emp.id);
+      if (window.electronAPI?.vaultDelete) { try { await window.electronAPI.vaultDelete(emp.id); } catch { /* vault locked: the record stays encrypted */ } }
+      toast.success(`${emp.name} and all their records were deleted.`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not delete');
+    }
+  };
+
   return (
-    <div className="animate-fade-in space-y-6">
+    <div className="animate-fade-in space-y-4">
       
       {/* ============================================================== */}
-      {/* 1. TODAY'S STATS                                               */}
+      {/* 1-2. STAFF BOARD (laid out like Mauli Bhoj, 18 Dec 2026)       */}
       {/* ============================================================== */}
-      <div>
-        {/* 5 across only when there is room (>=1280px); 3 across below, so amounts never spill out */}
-        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-          <div className="stat-card">
-            <div className="flex justify-between items-center">
-              <div>
-                <p className="text-xs text-muted-foreground uppercase font-bold">Total Staff</p>
-                <p className="text-3xl font-bold text-foreground">{activeEmployees.length}</p>
-              </div>
-              <Users className="w-8 h-8 opacity-30 text-foreground" />
-            </div>
-          </div>
+      <TodayStrip
+        todayStr={todayStr}
+        present={todayCounts.present}
+        half={todayCounts.halfDay}
+        absent={todayCounts.absent}
+        payable={totalPayableNow}
+        undoCount={allPresentUndo ? allPresentUndo.length : null}
+        onAllPresent={handleAllPresent}
+        onUndo={handleUndoAllPresent}
+      />
 
-          <div className="stat-card hover:border-emerald-500/50">
-            <div className="flex justify-between items-center">
-              <div>
-                <p className="text-xs text-muted-foreground uppercase font-bold">Present Today</p>
-                <p className="text-3xl font-bold text-emerald-600 dark:text-emerald-400">{todayCounts.present}</p>
-              </div>
-              <Check className="w-8 h-8 opacity-30 text-emerald-600 dark:text-emerald-400" />
-            </div>
-          </div>
-
-          <div className="stat-card hover:border-destructive/50">
-            <div className="flex justify-between items-center">
-              <div>
-                <p className="text-xs text-muted-foreground uppercase font-bold">Absent Today</p>
-                <p className="text-3xl font-bold text-destructive">{todayCounts.absent}</p>
-              </div>
-              <X className="w-8 h-8 opacity-30 text-destructive" />
-            </div>
-          </div>
-
-          <div className="stat-card hover:border-amber-500/50">
-            <div className="flex justify-between items-center">
-              <div>
-                <p className="text-xs text-muted-foreground uppercase font-bold">Half Day Today</p>
-                <p className="text-3xl font-bold text-amber-600 dark:text-amber-400">{todayCounts.halfDay}</p>
-              </div>
-              <Clock className="w-8 h-8 opacity-30 text-amber-600 dark:text-amber-400" />
-            </div>
-          </div>
-
-          <div className="stat-card hover:border-primary/50">
-            <div className="flex justify-between items-center gap-2">
-              <div className="min-w-0">
-                <p className="text-xs text-muted-foreground uppercase font-bold">Payable Now</p>
-                <p className="text-3xl font-bold text-foreground whitespace-nowrap">₹{totalPayableNow.toLocaleString('en-IN')}</p>
-              </div>
-              <IndianRupee className="w-8 h-8 shrink-0 opacity-30 text-foreground" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ============================================================== */}
-      {/* 2. MAIN 2-COLUMN LAYOUT: LEFT STAFF LIST | RIGHT CALENDAR PNL */}
-      {/* ============================================================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-
-        {/* ------------------------------------------------------------ */}
-        {/* LEFT PANEL (4 cols): Staff Members List                      */}
-        {/* ------------------------------------------------------------ */}
-        <div className="lg:col-span-4 xl:col-span-3 space-y-4">
-          <div className="bg-card text-card-foreground rounded-xl shadow-sm border border-border p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-foreground">Staff Members</h3>
-                <p className="text-xs text-muted-foreground">{filteredEmployees.length} {showFormerStaff ? 'incl. former staff' : 'registered'}</p>
-                <label className="flex items-center gap-1.5 mt-1 text-[11px] text-muted-foreground cursor-pointer select-none">
-                  <input type="checkbox" checked={showFormerStaff} onChange={e => setShowFormerStaff(e.target.checked)} className="rounded border-border" />
-                  Show former staff
-                </label>
-              </div>
-              {/* Double plus bug fix: "Add Staff" instead of "+ Add Staff" */}
-              <button
-                onClick={() => {
-                  setEditingEmployee(null);
-                  setShowAddEditModal(true);
-                }}
-                className="flex items-center gap-1.5 bg-secondary hover:bg-secondary/80 text-secondary-foreground border border-border px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Staff</span>
-              </button>
-            </div>
-
-            {/* Search Box */}
-            <div className="relative">
-              <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search staff by name, phone..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 bg-background border border-border rounded-lg text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-colors"
-              />
-            </div>
-
-            {/* Employee List */}
-            <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
-              {filteredEmployees.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground text-xs">
-                  No staff members found matching query.
-                </div>
-              ) : (
-                filteredEmployees.map(emp => {
-                  const isSelected = emp.id === selectedEmpId;
-                  const hasDue = dueEmployeeIds.has(emp.id);
-
-                  return (
-                    <div
-                      key={emp.id}
-                      onClick={() => setSelectedEmpId(emp.id)}
-                      className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                        isSelected 
-                          ? 'bg-primary text-primary-foreground border-primary shadow-sm ring-1 ring-primary/40' 
-                          : 'bg-card hover:bg-secondary/60 text-card-foreground border-border'
-                      }`}
-                    >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm">{emp.name}</span>
-                          {emp.status === 'inactive' && (
-                            <span className="text-[11px] font-bold px-1.5 rounded-full bg-secondary text-muted-foreground border border-border">Inactive</span>
-                          )}
-                          {(owedByEmployee.get(emp.id) || 0) > 0 && (
-                            <span className="text-[11px] font-bold px-1.5 rounded-full bg-destructive/15 text-destructive border border-destructive/30">Owes {formatRs(owedByEmployee.get(emp.id) || 0)}</span>
-                          )}
-                          {hasDue && (
-                            <span className={`text-[11px] font-bold px-1.5 py-0.2 rounded-full ${
-                              isSelected ? 'bg-amber-400 text-black' : 'bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30'
-                            }`}>
-                              Due
-                            </span>
-                          )}
-                        </div>
-                        <p className={`text-xs ${isSelected ? 'text-primary-foreground/80' : 'text-muted-foreground'}`}>
-                          {getRoleName(emp.roleId)} &bull; ₹{emp.monthlySalary.toLocaleString('en-IN')}/mo
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <ArrowRight className={`w-4 h-4 ${isSelected ? 'opacity-100' : 'opacity-40'}`} />
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Local Encrypted ID Vault Card */}
-          <div className="bg-card text-card-foreground rounded-xl shadow-sm border border-border p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-secondary text-secondary-foreground border border-border flex items-center justify-center">
-                  {vaultStatus.unlocked ? <Unlock className="w-4 h-4 text-emerald-500" /> : <Lock className="w-4 h-4 text-muted-foreground" />}
-                </div>
-                <div>
-                  <h4 className="font-bold text-xs text-foreground">Aadhaar Vault</h4>
-                  <p className="text-xs text-muted-foreground">
-                    {vaultStatus.unlocked ? 'Unlocked (AES-256-GCM)' : (vaultStatus.initialized ? 'Locked' : 'Not setup')}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (vaultStatus.unlocked) {
-                    handleLockVault();
-                  } else {
-                    setVaultError('');
-                    setShowVaultPrompt(true);
-                  }
-                }}
-                className="text-xs font-semibold text-foreground underline hover:text-primary transition-colors"
-              >
-                {vaultStatus.unlocked ? 'Lock Now' : (vaultStatus.initialized ? 'Unlock Vault' : 'Setup Vault')}
-              </button>
-            </div>
-          </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-4 xl:col-span-3">
+          <StaffList
+            employees={employees.filter(e => !e.deleted_at)}
+            todayMarks={todayMarks}
+            selectedId={selectedEmpId}
+            todayStr={todayStr}
+            roleOf={e => `${getRoleName(e.roleId)}${e.shiftId ? ` · ${getShiftName(e.shiftId)}` : ''}`}
+            onSelect={id => { setSelectedEmpId(id); setSelectedDate(todayStr); }}
+            onAdd={() => { setEditingEmployee(null); setShowAddEditModal(true); }}
+            onQuick={handleQuickMark}
+          />
         </div>
 
-        {/* ------------------------------------------------------------ */}
-        {/* RIGHT PANEL: selected employee, cycle attendance, salary      */}
-        {/* ------------------------------------------------------------ */}
         <div className="lg:col-span-8 xl:col-span-9 space-y-4">
           {selectedEmployee ? (
             <>
-              {/* Employee Detail Header Card */}
-              <div className="bg-card text-card-foreground rounded-xl shadow-sm border border-border p-5">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-3">
-                      <h2 className="text-xl font-bold text-foreground">{selectedEmployee.name}</h2>
-                      <span className="text-xs font-semibold uppercase px-2.5 py-0.5 rounded-full bg-secondary text-secondary-foreground border border-border">
-                        {getRoleName(selectedEmployee.roleId)}
-                      </span>
-                      {selectedEmployee.status === 'inactive' && (
-                        <span className="text-xs font-bold uppercase px-2.5 py-0.5 rounded-full bg-secondary text-muted-foreground border border-border">
-                          Inactive{selectedEmployee.lastWorkingDate ? ' since ' + formatDDMMYYYY(selectedEmployee.lastWorkingDate) : ''}
-                        </span>
-                      )}
-                      <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-secondary/50 border border-border text-muted-foreground">
-                        {getShiftName(selectedEmployee.shiftId)}
-                      </span>
-                      {employeeDebt > 0 && (
-                        <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-destructive/10 text-destructive border border-destructive/30" title="Debt carried forward from earlier payouts">
-                          Debt: {formatRs(employeeDebt)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">
-                      <span className="font-semibold text-foreground">
-                        Salary: ₹{selectedEmployee.monthlySalary.toLocaleString('en-IN')}/mo
-                      </span>
-                      {selectedEmployee.joiningDate && (
-                        <span>Joined: {formatDDMMYYYY(selectedEmployee.joiningDate)}</span>
-                      )}
-                      {selectedEmployee.phone && (
-                        <span>Phone: {selectedEmployee.phone}</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Header Action Buttons */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={() => {
-                        setEditingEmployee(selectedEmployee);
-                        setShowAddEditModal(true);
-                      }}
-                      className="flex items-center gap-1.5 border border-border hover:bg-secondary text-foreground px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                      <span>Edit Profile</span>
-                    </button>
-
-                    <button
-                      onClick={() => setShowSalarySlipModal(true)}
-                      className="flex items-center gap-1.5 bg-secondary hover:bg-secondary/80 text-secondary-foreground px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border border-border"
-                      title="Print or Export Salary Slip for this cycle"
-                    >
-                      <Printer className="w-3.5 h-3.5 text-muted-foreground" />
-                      <span>Salary Slip</span>
-                    </button>
-
-                    {selectedCycle?.status === 'Paid' ? (
-                      <button
-                        onClick={() => {
-                          if (!isAdmin) {
-                            toast.error('Only Admin or Master can reverse salary payouts.');
-                            return;
-                          }
-                          setPaymentToReverse(selectedCycle.payment || null);
-                          setShowReverseModal(true);
-                        }}
-                        className="flex items-center gap-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
-                        title="Reverse this paid payout"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Reverse Payout</span>
-                      </button>
-                    ) : selectedEmployee.status === 'active' && (
-                      <button
-                        onClick={() => setShowPayoutModal(true)}
-                        className="flex items-center gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all shadow-sm"
-                        title="Execute salary payout for this cycle"
-                      >
-                        <IndianRupee className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Payout Salary</span>
-                      </button>
-                    )}
-
-                    {selectedEmployee.status === 'active' && (
-                    <button
-                      onClick={() => setShowFinalSettlementModal(true)}
-                      className="flex items-center gap-1.5 border border-border hover:bg-secondary text-muted-foreground hover:text-foreground px-2.5 py-1.5 rounded-lg text-xs transition-colors"
-                      title="Final Settlement & Deactivate Staff"
-                    >
-                      <span>Final Settlement</span>
-                    </button>
-                    )}
-                  </div>
-                </div>
-
-              </div>
+              <NameStrip
+                employee={selectedEmployee}
+                role={getRoleName(selectedEmployee.roleId)}
+                shift={selectedEmployee.shiftId ? getShiftName(selectedEmployee.shiftId) : ''}
+                onEdit={() => { setEditingEmployee(selectedEmployee); setShowAddEditModal(true); }}
+                onSetWorking={working => {
+                  updateEmployee(selectedEmployee.id, working
+                    ? { status: 'active', lastWorkingDate: undefined }
+                    : { status: 'inactive', lastWorkingDate: todayStr });
+                  toast.success(working ? `${selectedEmployee.name} is working again.` : `${selectedEmployee.name} marked as left.`);
+                }}
+                onDelete={handleDeleteEverything}
+              />
 
               {selectedOwedDebts.length > 0 && (
                 <OwedByEmployeeCard debts={selectedOwedDebts} onResolve={resolveOwedDebt} />
               )}
 
-              {/* Attendance for the selected salary cycle */}
-              <div className="bg-card text-card-foreground rounded-xl shadow-sm border border-border p-5 space-y-4">
-                {/* PRD Section 1 & 9: SALARY CYCLE SWITCHER BAR */}
-                {selectedCycle && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 text-xs bg-secondary/20 p-3 rounded-xl border border-border">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-foreground">Salary Cycle:</span>
-                      
-                      <button
-                        type="button"
-                        disabled={selectedCycleIdx <= 0}
-                        onClick={() => setSelectedCycleIdx(prev => Math.max(0, prev - 1))}
-                        className="p-1 rounded-md border border-border bg-background hover:bg-secondary disabled:opacity-30 disabled:pointer-events-none transition-colors"
-                        title="Previous Cycle"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-
-                      <select
-                        value={selectedCycleIdx}
-                        onChange={e => setSelectedCycleIdx(Number(e.target.value))}
-                        className="bg-background border border-border px-2.5 py-1 rounded-lg font-semibold text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-accent cursor-pointer"
-                      >
-                        {employeeCycles.map((c, idx) => (
-                          <option key={c.id} value={idx}>
-                            Cycle #{c.cycleIndex + 1}: {formatDDMMYYYY(c.startDate)} to {formatDDMMYYYY(c.endDate)} ({c.status}){c.isTransition ? ' · Transition' : ''}
-                          </option>
-                        ))}
-                      </select>
-
-                      <button
-                        type="button"
-                        disabled={selectedCycleIdx >= employeeCycles.length - 1}
-                        onClick={() => setSelectedCycleIdx(prev => Math.min(employeeCycles.length - 1, prev + 1))}
-                        className="p-1 rounded-md border border-border bg-background hover:bg-secondary disabled:opacity-30 disabled:pointer-events-none transition-colors"
-                        title="Next Cycle"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-muted-foreground">
-                        Next Payout: <strong>{formatDDMMYYYY(selectedCycle.nextPayoutDate)}</strong>
-                      </span>
-
-                      {/* Status Badges */}
-                      {selectedCycle.status === 'Paid' && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
-                          <Check className="w-3 h-3" />
-                          <span>Paid ({selectedCycle.payment?.slipNumber || 'PAID'})</span>
-                        </span>
-                      )}
-                      {selectedCycle.status === 'Due' && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
-                          <Clock className="w-3 h-3" />
-                          <span>Due for Payout</span>
-                        </span>
-                      )}
-                      {selectedCycle.isTransition && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30" title="First cycle after a joining-date change: paid by days">
-                          Transition cycle (joining date changed)
-                        </span>
-                      )}
-                      {selectedCycle.status === 'Running' && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30">
-                          Running
-                        </span>
-                      )}
-                      {selectedCycle.status === 'Reversed' && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30">
-                          Reversed
-                        </span>
-                      )}
-
-                      {/* PRD Section 6: Badge if attendance changed after payout */}
-                      {selectedCycle.hasAttendanceChangedAfter && (
-                        <span className="px-2.5 py-0.5 rounded-full font-bold text-xs bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 flex items-center gap-1">
-                          <AlertTriangle className="w-3 h-3" />
-                          <span>Changed after payout</span>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {selectedCycle && (
-                  <CycleAttendanceGrid
+              <div className="grid grid-cols-1 xl:grid-cols-5 gap-4 items-start">
+                <div className="xl:col-span-3">
+                  <StaffCalendar
                     employee={selectedEmployee}
-                    cycle={selectedCycle}
+                    cycles={employeeCycles}
+                    cycleIdx={selectedCycleIdx}
+                    setCycleIdx={setSelectedCycleIdx}
                     attendance={attendance}
+                    salaryAdvances={salaryAdvances}
                     todayStr={todayStr}
-                    onMark={handleMarkDay}
+                    selectedDate={selectedDate}
+                    onSelectDate={setSelectedDate}
                   />
-                )}
+                </div>
+                <div className="xl:col-span-2">
+                  <DayPanel
+                    employee={selectedEmployee}
+                    date={selectedDate}
+                    todayStr={todayStr}
+                    mark={selectedDayMark}
+                    advances={selectedDayAdvances}
+                    onMark={m => handleMarkDay(selectedDate, m)}
+                    onAddAdvance={(amount, note) => {
+                      addSalaryAdvance({ employeeId: selectedEmployee.id, amount, date: selectedDate, reason: note || undefined });
+                      toast.success(`Advance of ₹${amount} saved for ${selectedEmployee.name}.`);
+                    }}
+                    onRemoveAdvance={a => {
+                      const res = deleteSalaryAdvance(a.id);
+                      if (!res.success) toast.error(res.error || 'Could not remove the advance');
+                    }}
+                  />
+                </div>
               </div>
 
-              {/* Summary row */}
-              {cycleAttendance && salaryView && (
-                <div className="grid grid-cols-1 xl:grid-cols-5 gap-4 items-stretch">
-                  <div className="xl:col-span-3">
-                    <AttendanceSummaryTiles
-                      present={cycleAttendance.presentDays}
-                      halfDays={cycleAttendance.halfDays}
-                      absent={cycleAttendance.absentDays}
-                    />
-                  </div>
-                  <div className="xl:col-span-2">
-                    <SalarySummaryCard
-                      earned={salaryView.earned}
-                      deduction={salaryView.deduction}
-                      advances={salaryView.advances}
-                      debtIn={salaryView.debtIn}
-                      borrow={salaryView.borrow}
-                      payable={salaryView.payable}
-                      debtOut={salaryView.debtOut}
-                      isPaid={salaryView.isPaid}
-                      perDay={salaryView.perDay}
-                    />
-                  </div>
-                </div>
-              )}
+              <SalaryRegister
+                employee={selectedEmployee}
+                rows={registerRowsForSelected}
+                canPay={selectedEmployee.status === 'active' || employeeCycles.some(c => c.status === 'Due')}
+                onPay={idx => { setSelectedCycleIdx(idx); setShowPayoutModal(true); }}
+                onSlip={idx => { setSelectedCycleIdx(idx); setShowSalarySlipModal(true); }}
+                onReverse={idx => {
+                  if (!isAdmin) { toast.error('Only Admin or Master can undo a salary payment.'); return; }
+                  const c = employeeCycles[idx];
+                  setSelectedCycleIdx(idx);
+                  setPaymentToReverse(c?.payment || null);
+                  setShowReverseModal(true);
+                }}
+              />
 
               {selectedCycle && (
                 <AdvancesBorrowsBox
@@ -901,14 +640,13 @@ const Staff = () => {
                 />
               )}
 
-              {/* Salary audit log: every employee */}
               <SalaryAuditLogSection entries={selectedAuditLog} />
             </>
           ) : (
             <div className="bg-card text-card-foreground rounded-xl p-12 shadow-sm border border-border text-center space-y-3">
               <Users className="w-10 h-10 text-muted-foreground mx-auto opacity-50" />
-              <h3 className="font-bold text-foreground">No Staff Member Selected</h3>
-              <p className="text-xs text-muted-foreground">Select an employee from the left panel or click "Add Staff" to register a new employee.</p>
+              <h3 className="font-bold text-foreground">No staff yet</h3>
+              <p className="text-sm text-muted-foreground">Press Add on the left to add the first staff member.</p>
             </div>
           )}
         </div>
@@ -965,31 +703,6 @@ const Staff = () => {
               toast.success('Payout reversed successfully. Advances and borrows restored.');
             } else {
               toast.error(res.error || 'Failed to reverse payout');
-            }
-          }}
-        />
-      )}
-
-      {/* ------------------------------------------------------------ */}
-      {/* Final Settlement Modal (PRD Section 7)                       */}
-      {/* ------------------------------------------------------------ */}
-      {showFinalSettlementModal && selectedEmployee && selectedCycle && cycleAttendance && (
-        <FinalSettlementModal
-          employee={selectedEmployee}
-          cycle={selectedCycle}
-          cycleAttendance={cycleAttendance}
-          advancesInCycle={cycleAdvances}
-          priorAdvances={priorAdvances}
-          outstandingBorrows={outstandingBorrows}
-          openAdjustments={openAdjustments}
-          onClose={() => setShowFinalSettlementModal(false)}
-          onExecute={(settlementData) => {
-            const res = finalSettlement(selectedEmployee.id, settlementData);
-            if (res.success) {
-              setShowFinalSettlementModal(false);
-              toast.success(`${selectedEmployee.name} settled and deactivated successfully.`);
-            } else {
-              toast.error(res.error || 'Failed to execute final settlement');
             }
           }}
         />
