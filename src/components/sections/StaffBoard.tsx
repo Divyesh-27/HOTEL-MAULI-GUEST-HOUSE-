@@ -183,6 +183,13 @@ export function StaffList(props: {
 
 // ---------------------------------------------------------------- name strip
 
+const ordinal = (d: number) => `${d}${d % 100 >= 11 && d % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][d % 10] ?? 'th'}`;
+/** "23rd to 22nd" for a salary month starting on the 23rd. */
+export function salaryMonthSpan(start: string): string {
+  const d = Number(start.slice(8, 10));
+  return d === 1 ? '1st to month end' : `${ordinal(d)} to ${ordinal(d - 1)}`;
+}
+
 export function NameStrip(props: {
   employee: Employee;
   role: string;
@@ -207,7 +214,10 @@ export function NameStrip(props: {
           <span>
             Salary <strong>{rs(e.monthlySalary)}</strong> a month
           </span>
-          <span className="text-muted-foreground">Joined {formatDDMMYYYY(e.joiningDate)}</span>
+          <span className="text-muted-foreground">
+            Salary month: {salaryMonthSpan(e.joiningDate)} (from {formatDDMMYYYY(e.joiningDate)})
+            <button type="button" onClick={props.onEdit} className="ml-2 text-primary font-semibold hover:underline">Change start day</button>
+          </span>
           {e.phone && (
             <a href={`tel:${e.phone}`} className="inline-flex items-center gap-1 text-primary font-semibold">
               <Phone className="w-4 h-4" />

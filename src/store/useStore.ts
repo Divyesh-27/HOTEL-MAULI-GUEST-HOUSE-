@@ -16,6 +16,7 @@ import type { RegistrationDraft } from '@/utils/registrationDraft';
 import { getRoomStatusNow, normalizeToDayStr, getCheckoutDayStr } from '@/utils/availabilityUtils';
 import { findFirstConflictDate } from '@/utils/roomDayStatus';
 import { toLocalDateString } from '@/utils/dateUtils';
+import { reversePayment } from '@/utils/salaryReverse';
 import { generateEmployeeCycles, generateSlipNumber, formatDDMMYYYY, attendanceWeight, PAY_BASIS_DAYS, AttendanceMark, findRecordBeforeDate } from '@/utils/salaryCycleUtils';
 import {
   pushInvoiceSettingsToCloud,
@@ -1459,106 +1460,45 @@ export const useStore = create<StoreState>()(
         }
 
         const payment = (state.salaryPayments || []).find((p) => p.id === paymentId && !p.deleted_at);
-        if (!payment) {
+        const employee = payment ? state.employees.find((e) => e.id === payment.employeeId) : null;
+        if (!payment || !employee) {
           return { success: false, error: 'Payment not found' };
         }
-        if (payment.status === 'Reversed') {
-          return { success: false, error: 'Payment has already been reversed.' };
-        }
-
-        // A debt this payout created may already have been used by a later payout.
-        const createdDebts = (state.salaryAdvances || []).filter((a) => a.sourcePayoutId === paymentId && !a.deleted_at);
-        const usedBy = createdDebts
-          .map((d) => (d.status === 'Settled' && d.payoutId ? (state.salaryPayments || []).find((p) => p.id === d.payoutId && p.status !== 'Reversed' && !p.deleted_at) : null))
-          .find(Boolean);
-        const resolvedDebt = createdDebts.find((d) => (d.resolutions || []).length > 0);
-        if (resolvedDebt) {
-          return { success: false, error: 'This payout created an owed debt that already has recoveries or a write-off recorded. It cannot be reversed.' };
-        }
-        if (usedBy) {
-          return { success: false, error: 'The debt from this payout was already deducted on slip ' + (usedBy.slipNumber || usedBy.id) + '. Reverse that payout first.' };
-        }
-
         const now = new Date().toISOString();
-
-        // 1. Mark payment as Reversed
-        const updatedPayments = (state.salaryPayments || []).map((p) =>
-          p.id === paymentId
-            ? {
-                ...p,
-                status: 'Reversed' as const,
-                reversed_at: now,
-                reversed_reason: reason || 'Reversed by admin',
-                updated_at: now,
-              }
-            : p
-        );
-
-        // 2. Void the debt this payout created; re-open advances (and debts) it used
-        const updatedAdvances = (state.salaryAdvances || []).map((adv) => {
-          if (adv.sourcePayoutId === paymentId) {
-            return { ...adv, status: 'Voided' as const, updated_at: now };
-          }
-          if (adv.payoutId === paymentId) {
-            return {
-              ...adv,
-              status: 'Open' as const,
-              payoutId: null,
-              deducted_amount: 0,
-              updated_at: now,
-            };
-          }
-          return adv;
+        // Shared with the phone (utils/salaryReverse.ts).
+        const res = reversePayment({
+          employee,
+          paymentId,
+          reason: reason || 'Reversed by admin',
+          payments: state.salaryPayments || [],
+          advances: state.salaryAdvances || [],
+          borrows: state.borrows || [],
+          adjustments: state.salaryAdjustments || [],
+          attendance: state.attendance || [],
+          today: toLocalDateString(),
+          now,
         });
+        if ('error' in res) return { success: false, error: res.error };
 
-        // 3. Reverse borrow recoveries applied in this payout
-        const recoveryMap = new Map<string, number>();
-        for (const rec of payment.borrowRecoveries || []) {
-          recoveryMap.set(rec.borrowId, (recoveryMap.get(rec.borrowId) || 0) + Number(rec.amount || 0));
-        }
-
-        const updatedBorrows = (state.borrows || []).map((b) => {
-          const recAmount = recoveryMap.get(b.id);
-          if (recAmount && recAmount > 0) {
-            const newRepaid = Math.max(0, (b.repaid_amount || 0) - recAmount);
-            const newStatus: 'outstanding' | 'partially_repaid' | 'settled' =
-              newRepaid >= b.amount ? 'settled' : (newRepaid > 0 ? 'partially_repaid' : 'outstanding');
-            return {
-              ...b,
-              repaid_amount: newRepaid,
-              status: newStatus,
-              payoutId: null,
-              updated_at: now,
-            };
-          }
-          return b;
-        });
-
-        // 4. Re-open adjustments applied in this payout
-        const updatedAdjustments = (state.salaryAdjustments || []).map((adj) => {
-          if (adj.payoutId === paymentId) {
-            return {
-              ...adj,
-              status: 'Open' as const,
-              payoutId: null,
-              updated_at: now,
-            };
-          }
-          return adj;
-        });
-
-        // 5. Mark ledger items as deleted
-        const updatedLedger = (state.salaryDeductionLedger || []).map((l) =>
-          l.salaryPaymentId === paymentId ? { ...l, deleted_at: now, updated_at: now } : l
-        );
-
+        const swap = <T extends { id: string }>(list: T[], changed: T[]) => {
+          const byId = new Map(changed.map((c) => [c.id, c]));
+          return list.map((x) => byId.get(x.id) ?? x);
+        };
         set({
-          salaryPayments: updatedPayments,
-          salaryAdvances: updatedAdvances,
-          borrows: updatedBorrows,
-          salaryAdjustments: updatedAdjustments,
-          salaryDeductionLedger: updatedLedger,
+          salaryPayments: swap(state.salaryPayments || [], [res.payment]),
+          salaryAdvances: swap(state.salaryAdvances || [], res.advances),
+          borrows: swap(state.borrows || [], res.borrows),
+          salaryAdjustments: swap(state.salaryAdjustments || [], res.adjustments),
+          salaryDeductionLedger: (state.salaryDeductionLedger || []).map((l) =>
+            l.salaryPaymentId === paymentId ? { ...l, deleted_at: now, updated_at: now } : l
+          ),
         });
+
+        // Send the undo to the cloud, so the phone sees it too (it was local only before 18 Dec 2026).
+        void pushSalaryPaymentToCloud(res.payment);
+        for (const a of res.advances) void pushSalaryAdvanceToCloud(a);
+        for (const b of res.borrows) void pushBorrowToCloud(b);
+        for (const a of res.adjustments) void pushSalaryAdjustmentToCloud(a);
 
         return { success: true };
       },

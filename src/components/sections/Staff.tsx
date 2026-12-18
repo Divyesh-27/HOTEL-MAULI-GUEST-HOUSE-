@@ -1809,7 +1809,7 @@ const AddEditEmployeeModal = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-foreground mb-1">
-                Joining Date {hasPayouts && <span className="text-muted-foreground font-normal">(change after payout needs a reason)</span>}
+                Salary starts from (joining date) {hasPayouts && <span className="text-muted-foreground font-normal">(change after payout needs a reason)</span>}
               </label>
               <input
                 type="date"
