@@ -140,7 +140,8 @@ export function computeBill(booking: Booking | HistoryRecord, opts: BillOptions,
     showBreakupFinal,
     // Desktop: enableGstInvoice && showGstinFinal && gstEnabled. The phone never
     // prints the desktop's placeholder GSTIN when none is set.
-    showGstin: opts.enableGstInvoice && showGstinFinal && gstEnabled && gstNumber !== '',
+    // 18 Dec 2026: the GST number always prints on a new final bill.
+    showGstin: gstNumber !== '',
   };
 }
 

@@ -1,4 +1,4 @@
-import { roomsWithDetails } from '@/utils/roomLabel';
+import { isConvertedToNonAc, roomsWithDetails } from '@/utils/roomLabel';
 import mauliLogo from '@/assets/mauli-logo.png';
 import { AdvancePayment } from '@/types';
 import { getHotelGSTIN } from '@/utils/gstUtils';
@@ -13,6 +13,8 @@ interface PrintAdvanceProps {
   roomTotal: number; // Added back
   advancePayment: AdvancePayment;
   totalAdvancePaid: number; // Added back
+  /** The booking's discount reason: "AC to Non AC Conversion" prints the rooms as Non-AC. */
+  discountReason?: string;
 }
 
 export const printAdvanceReceipt = ({
@@ -23,7 +25,8 @@ export const printAdvanceReceipt = ({
   checkIn,
   roomTotal,
   advancePayment,
-  totalAdvancePaid
+  totalAdvancePaid,
+  discountReason,
 }: PrintAdvanceProps) => {
   let settings;
   try {
@@ -34,9 +37,8 @@ export const printAdvanceReceipt = ({
 
   const gstEnabled = settings ? settings.gst_enabled : true;
   const showGstinAdvance = settings ? settings.show_gstin_advance : true;
-  const gstinHTML = (showGstinAdvance && gstEnabled) 
-    ? `<p style="font-size: 11pt; margin: 3px 0 0 0; font-weight: bold;">GSTIN: ${getHotelGSTIN()}</p>` 
-    : '';
+  // The GST number always prints on the advance receipt (18 Dec 2026).
+  const gstinHTML = `<p style="font-size: 11pt; margin: 3px 0 0 0; font-weight: bold;">GSTIN: ${getHotelGSTIN()}</p>`;
   
   // Calculate remaining balance for the receipt context
   const remaining = roomTotal - totalAdvancePaid;
@@ -59,7 +61,7 @@ export const printAdvanceReceipt = ({
         <div style="width: 55%;">
           <div><strong>Guest Name:</strong> ${guestName}</div>
           <div><strong>Mobile:</strong> ${mobile}</div>
-          <div><strong>Room No(s):</strong> ${roomsWithDetails(roomNos, useStore.getState().rooms || [])}</div>
+          <div><strong>Room No(s):</strong> ${roomsWithDetails(roomNos, useStore.getState().rooms || [], { asNonAc: isConvertedToNonAc({ discountReason }) })}</div>
           <div><strong>No. of Persons:</strong> ${persons}</div>
         </div>
         <div style="width: 40%; text-align: right;">

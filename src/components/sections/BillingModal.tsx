@@ -1,4 +1,4 @@
-import { roomsWithDetails } from '@/utils/roomLabel';
+import { isConvertedToNonAc, roomsWithDetails } from '@/utils/roomLabel';
 import { personsForBill } from '@/utils/people';
 import { PaymentQrButton } from '@/components/PaymentQrButton';
 import { useState, useEffect } from 'react';
@@ -40,7 +40,8 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
   const showGstinFinal = invoiceSettings ? invoiceSettings.show_gstin_final : true;
   const showBreakupFinalSetting = invoiceSettings ? (invoiceSettings.show_breakup_final && gstEnabled) : true;
 
-  const [enableGstInvoice, setEnableGstInvoice] = useState(booking.enableGstInvoice ?? gstEnabled);
+  // GST starts ON at checkout (18 Dec 2026); a finished bill keeps what it was printed with.
+  const [enableGstInvoice, setEnableGstInvoice] = useState('checkoutDate' in booking && booking.checkoutDate ? (booking.enableGstInvoice ?? gstEnabled) : true);
   const showBreakupFinal = enableGstInvoice && showBreakupFinalSetting;
 
   const [showDiscountOnInvoice, setShowDiscountOnInvoice] = useState(booking.showDiscountOnInvoice ?? true);
@@ -162,7 +163,7 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
           <p style="font-size: 11pt; margin: 2px 0 0 0; font-weight: bold;">Mobile: 9405694695</p>
           <p style="font-size: 11pt; margin: 2px 0 0 0; font-weight: bold;">Website: https://hotelmaulimahur.com/</p>
           <p style="font-size: 10pt; margin: 2px 0 0 0; color: #555;">T Point, Renuka Devi Road, Mahurgad, Dist. Nanded – 431721</p>
-          ${(enableGstInvoice && showGstinFinal && gstEnabled) ? `<p style="font-size: 11pt; margin: 2px 0 0 0; font-weight: bold;">GSTIN: ${getHotelGSTIN()}</p>` : ''}
+          <p style="font-size: 11pt; margin: 2px 0 0 0; font-weight: bold;">GSTIN: ${getHotelGSTIN()}</p>
         </div>
 
         <div style="display: flex; justify-content: space-between; margin-bottom: 20px; font-size: 11pt; line-height: 1.6;">
@@ -184,7 +185,7 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
             <div><strong>Date:</strong> ${formatDateDDMMYYYY(new Date(checkOutTime))}</div>
             <div><strong>Check-In:</strong> ${formatDateTimeDDMMYYYY(new Date(checkInTime))}</div>
             <div><strong>Check-Out:</strong> ${formatDateTimeDDMMYYYY(new Date(checkOutTime))}</div>
-            <div><strong>Room No(s):</strong> ${roomsWithDetails(booking.roomNos, useStore.getState().rooms || [])}</div>
+            <div><strong>Room No(s):</strong> ${roomsWithDetails(booking.roomNos, useStore.getState().rooms || [], { asNonAc: isConvertedToNonAc({ discountReason }) })}</div>
           </div>
         </div>
 
@@ -406,7 +407,7 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
             <div className="grid grid-cols-2 gap-2">
               <p><strong>Guest:</strong> {booking.guestName}</p>
               <p><strong>Bill No:</strong> {booking.billNo || booking.id.slice(-6)}</p>
-              <p><strong>Rooms:</strong> {roomsWithDetails(booking.roomNos, useStore.getState().rooms || [])}</p>
+              <p><strong>Rooms:</strong> {roomsWithDetails(booking.roomNos, useStore.getState().rooms || [], { asNonAc: isConvertedToNonAc({ discountReason }) })}</p>
               <div className="flex items-center gap-2">
                 <strong>Stay Duration (Days):</strong>
                 <NumberInput

@@ -831,25 +831,9 @@ const Admin = () => {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
               {/* Show GSTIN */}
               <div className="p-4 rounded-lg border border-border bg-secondary/10 space-y-3">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted block">Show GSTIN On:</span>
-                <label className="flex items-center gap-3 p-2.5 rounded hover:bg-secondary/40 cursor-pointer border border-transparent hover:border-border">
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.show_gstin_advance}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, show_gstin_advance: e.target.checked })}
-                    className="w-4 h-4 rounded text-primary cursor-pointer"
-                  />
-                  <span className="text-sm font-medium">☑ Advance Receipt</span>
-                </label>
-                <label className="flex items-center gap-3 p-2.5 rounded hover:bg-secondary/40 cursor-pointer border border-transparent hover:border-border">
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.show_gstin_final}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, show_gstin_final: e.target.checked })}
-                    className="w-4 h-4 rounded text-primary cursor-pointer"
-                  />
-                  <span className="text-sm font-medium">☑ Final Bill</span>
-                </label>
+                <span className="text-xs font-bold uppercase tracking-wider text-muted block">GSTIN:</span>
+                <p className="text-sm font-medium">Always printed on advance receipts and final bills.</p>
+                <p className="text-xs text-muted-foreground">Bills from before 19-12-2026 reprint exactly as they were.</p>
               </div>
 
               {/* Show GST Breakup */}

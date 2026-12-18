@@ -444,7 +444,8 @@ const Registration = () => {
         checkIn: formData.checkIn,
         roomTotal: roomTotal, // Added
         advancePayment: advancePayments[0],
-        totalAdvancePaid: formData.advance // Added
+        totalAdvancePaid: formData.advance, // Added
+        discountReason: formData.discountReason,
       });
     }
     

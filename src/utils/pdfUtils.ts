@@ -1,4 +1,4 @@
-import { roomsWithDetails } from '@/utils/roomLabel';
+import { isConvertedToNonAc, roomsWithDetails } from '@/utils/roomLabel';
 import { personsForBill } from '@/utils/people';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -33,6 +33,9 @@ export const downloadInvoicePDF = async (elementOrId: string | HTMLElement, file
   }
 };
 
+/** From this bill date the hotel GST number prints on every final bill, with or without GST. */
+export const GSTIN_ALWAYS_FROM = '2026-12-19';
+
 export const generateRecordInvoiceHTML = (record: any): string => {
   // Always regenerate fresh HTML from current record fields.
   // Never return cached record.invoiceHtml — edits must always reflect immediately.
@@ -48,7 +51,9 @@ export const generateRecordInvoiceHTML = (record: any): string => {
   const showGstinFinal = settings ? settings.show_gstin_final : true;
   const showBreakupFinal = settings ? settings.show_breakup_final : true;
 
-  const gstinHTML = (showGstinFinal && gstEnabled)
+  // Bills from 19-12-2026 always show the GST number; older bills reprint exactly as before.
+  const gstinAlways = String(record.checkoutDate || record.billDate || '').slice(0, 10) >= GSTIN_ALWAYS_FROM;
+  const gstinHTML = (gstinAlways || (showGstinFinal && gstEnabled))
     ? `<p style="font-size: 11pt; margin: 3px 0 0 0; font-weight: bold;">GSTIN: ${getHotelGSTIN()}</p>`
     : '';
 
@@ -129,7 +134,7 @@ export const generateRecordInvoiceHTML = (record: any): string => {
           <div><strong>Address:</strong> ${record.address || '-'}</div>
           ${record.occupation ? `<div><strong>Occupation:</strong> ${record.occupation}</div>` : ''}
           ${record.identityProofType ? `<div><strong>ID Proof Type:</strong> ${record.identityProofType}</div>` : ''}
-          <div><strong>Room No(s):</strong> ${roomsWithDetails(record.roomNos || [], useStore.getState().rooms || [])}</div>
+          <div><strong>Room No(s):</strong> ${roomsWithDetails(record.roomNos || [], useStore.getState().rooms || [], { asNonAc: isConvertedToNonAc(record) })}</div>
           <div><strong>No. of Persons:</strong> ${personsForBill(record) || 1}</div>
         </div>
         <div style="width: 40%; text-align: right;">
