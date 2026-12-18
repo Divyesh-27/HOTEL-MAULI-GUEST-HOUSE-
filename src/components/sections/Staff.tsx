@@ -1,3 +1,4 @@
+import { simpleSlipFrom, simpleSlipHtml } from '@/utils/salarySlipSimple';
 import { useState, useEffect, useMemo, ChangeEvent } from 'react';
 import { 
   Users, Check, X, Calendar as CalendarIcon, ChevronLeft, ChevronRight, 
@@ -1510,14 +1511,19 @@ const CyclePayoutModal = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">Payment Reference</label>
-              <input
-                type="text"
-                placeholder="Cash / UPI / Bank Transfer"
-                value={paymentRef}
-                onChange={e => setPaymentRef(e.target.value)}
-                className="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-accent"
-              />
+              <label className="block text-xs font-semibold text-foreground mb-1">Paid in</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['Cash', 'Online'] as const).map(m => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPaymentRef(m)}
+                    className={`py-2 rounded-lg border text-xs font-bold transition-colors ${paymentRef === m ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-border hover:bg-secondary'}`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -2306,9 +2312,11 @@ const SalarySlipModal = ({
     });
   }, [employee, activeCycle, staffRoles, shifts, attendance, salaryAdvances, borrows, salaryAdjustments, salaryPayments, salaryDeductionLedger, invoiceSettings]);
 
+  // Short slip for staff by default (18 Dec 2026); the detailed one stays for records.
+  const [fullSlip, setFullSlip] = useState(false);
   const slipHtml = useMemo(() => {
-    return generateSalarySlipHtml(slipData);
-  }, [slipData]);
+    return fullSlip ? generateSalarySlipHtml(slipData) : simpleSlipHtml(simpleSlipFrom(slipData));
+  }, [slipData, fullSlip]);
 
   const handlePrint = async () => {
     if (window.electronAPI?.printPreview) {
@@ -2381,6 +2389,15 @@ const SalarySlipModal = ({
               ))}
             </select>
 
+            <div className="flex rounded-lg border border-border overflow-hidden text-xs font-semibold">
+              <button type="button" onClick={() => setFullSlip(false)} className={`px-3 py-1.5 ${!fullSlip ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>
+                Short slip
+              </button>
+              <button type="button" onClick={() => setFullSlip(true)} className={`px-3 py-1.5 ${fullSlip ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>
+                Full details
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={handlePrint}
@@ -2414,7 +2431,7 @@ const SalarySlipModal = ({
 
         {/* Modal Body: Scrollable A4 Document Preview */}
         <div className="flex-1 bg-muted/60 dark:bg-muted/20 p-4 sm:p-6 overflow-y-auto flex justify-center">
-          <div className="bg-white shadow-2xl rounded-sm w-full max-w-[210mm] min-h-[297mm] p-8 sm:p-12 border border-neutral-300 text-black">
+          <div className={`bg-white shadow-2xl rounded-sm w-full max-w-[210mm] border border-neutral-300 text-black ${fullSlip ? 'min-h-[297mm] p-8 sm:p-12' : 'p-6'}`}>
             <div dangerouslySetInnerHTML={{ __html: slipHtml }} />
           </div>
         </div>

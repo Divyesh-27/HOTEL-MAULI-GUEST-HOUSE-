@@ -1,3 +1,4 @@
+import { roomsWithDetails } from '@/utils/roomLabel';
 import { personsForBill } from '@/utils/people';
 import { PaymentQrButton } from '@/components/PaymentQrButton';
 import { useState, useEffect } from 'react';
@@ -183,7 +184,7 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
             <div><strong>Date:</strong> ${formatDateDDMMYYYY(new Date(checkOutTime))}</div>
             <div><strong>Check-In:</strong> ${formatDateTimeDDMMYYYY(new Date(checkInTime))}</div>
             <div><strong>Check-Out:</strong> ${formatDateTimeDDMMYYYY(new Date(checkOutTime))}</div>
-            <div><strong>Room No(s):</strong> ${booking.roomNos.join(', ')}</div>
+            <div><strong>Room No(s):</strong> ${roomsWithDetails(booking.roomNos, useStore.getState().rooms || [])}</div>
           </div>
         </div>
 
@@ -405,7 +406,7 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
             <div className="grid grid-cols-2 gap-2">
               <p><strong>Guest:</strong> {booking.guestName}</p>
               <p><strong>Bill No:</strong> {booking.billNo || booking.id.slice(-6)}</p>
-              <p><strong>Rooms:</strong> {booking.roomNos.join(', ')}</p>
+              <p><strong>Rooms:</strong> {roomsWithDetails(booking.roomNos, useStore.getState().rooms || [])}</p>
               <div className="flex items-center gap-2">
                 <strong>Stay Duration (Days):</strong>
                 <NumberInput

@@ -971,7 +971,8 @@ function registerIpcHandlers() {
             @media print {
               body { margin: 0; padding: 0; background: white !important; }
               .no-print { display: none !important; }
-              .preview-container { box-shadow: none !important; margin: 0 !important; }
+              /* Fit inside the printer's own margins: a fixed 210mm width was cut on both sides (18 Dec 2026). */
+              .preview-container { box-shadow: none !important; margin: 0 !important; width: auto !important; min-height: 0 !important; }
             }
             body { margin:0; background: #525659; display: flex; flex-direction: column; align-items: center; padding: 20px; font-family: sans-serif; }
             .preview-container { background: white; width: 210mm; min-height: 297mm; padding: 0; box-shadow: 0 0 10px rgba(0,0,0,0.5); margin-bottom: 20px; }

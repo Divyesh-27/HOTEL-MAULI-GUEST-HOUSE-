@@ -1,3 +1,4 @@
+import { roomsWithDetails } from '@/utils/roomLabel';
 import mauliLogo from '@/assets/mauli-logo.png';
 import { AdvancePayment } from '@/types';
 import { getHotelGSTIN } from '@/utils/gstUtils';
@@ -58,7 +59,7 @@ export const printAdvanceReceipt = ({
         <div style="width: 55%;">
           <div><strong>Guest Name:</strong> ${guestName}</div>
           <div><strong>Mobile:</strong> ${mobile}</div>
-          <div><strong>Room No(s):</strong> ${roomNos.join(', ')}</div>
+          <div><strong>Room No(s):</strong> ${roomsWithDetails(roomNos, useStore.getState().rooms || [])}</div>
           <div><strong>No. of Persons:</strong> ${persons}</div>
         </div>
         <div style="width: 40%; text-align: right;">

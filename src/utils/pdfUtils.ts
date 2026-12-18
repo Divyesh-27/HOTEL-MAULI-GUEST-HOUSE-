@@ -1,3 +1,4 @@
+import { roomsWithDetails } from '@/utils/roomLabel';
 import { personsForBill } from '@/utils/people';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -128,7 +129,7 @@ export const generateRecordInvoiceHTML = (record: any): string => {
           <div><strong>Address:</strong> ${record.address || '-'}</div>
           ${record.occupation ? `<div><strong>Occupation:</strong> ${record.occupation}</div>` : ''}
           ${record.identityProofType ? `<div><strong>ID Proof Type:</strong> ${record.identityProofType}</div>` : ''}
-          <div><strong>Room No(s):</strong> ${(record.roomNos || []).join(', ')}</div>
+          <div><strong>Room No(s):</strong> ${roomsWithDetails(record.roomNos || [], useStore.getState().rooms || [])}</div>
           <div><strong>No. of Persons:</strong> ${personsForBill(record) || 1}</div>
         </div>
         <div style="width: 40%; text-align: right;">
