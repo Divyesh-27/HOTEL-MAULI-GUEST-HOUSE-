@@ -348,7 +348,7 @@ export interface RoomHold {
   status: 'active' | 'released' | 'converted';
 }
 
-export type SectionType = 'dashboard' | 'registration' | 'billing' | 'calendar' | 'room-cards' | 'history' | 'revenue' | 'admin' | 'staff' | 'online';
+export type SectionType = 'dashboard' | 'registration' | 'billing' | 'calendar' | 'room-cards' | 'history' | 'revenue' | 'admin' | 'staff' | 'online' | 'purchase';
 
 /**
  * Data handed to New Registration. Guest fields come from "New Booking (Same

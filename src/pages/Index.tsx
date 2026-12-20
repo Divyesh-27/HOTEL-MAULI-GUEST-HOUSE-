@@ -12,6 +12,7 @@ import History from '@/components/sections/History';
 import Revenue from '@/components/sections/Revenue';
 import Admin from '@/components/sections/Admin';
 import Staff from '@/components/sections/Staff';
+import Purchase from '@/components/sections/Purchase';
 
 const Index = () => {
   const { currentSection, currentUser, appRoles, logout } = useStore(useShallow(state => ({
@@ -75,6 +76,8 @@ const Index = () => {
         return <Admin />;
       case 'staff':
         return <Staff />;
+      case 'purchase':
+        return <Purchase />;
       default:
         return <Dashboard />;
     }

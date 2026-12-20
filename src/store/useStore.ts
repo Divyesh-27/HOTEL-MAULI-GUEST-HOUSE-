@@ -459,7 +459,7 @@ export const useStore = create<StoreState>()(
       roomHolds: [],
       appUsers: [],
       appRoles: [
-        { id: 'role-admin', name: 'Admin', permissions: ['dashboard', 'registration', 'billing', 'calendar', 'room-cards', 'history', 'revenue', 'admin', 'staff'] },
+        { id: 'role-admin', name: 'Admin', permissions: ['dashboard', 'registration', 'billing', 'calendar', 'room-cards', 'history', 'revenue', 'admin', 'staff', 'purchase'] },
         { id: 'role-manager', name: 'Manager', permissions: ['dashboard', 'registration', 'billing', 'calendar', 'room-cards', 'history', 'revenue'] },
         { id: 'role-staff', name: 'Staff', permissions: ['dashboard', 'registration', 'billing', 'calendar', 'room-cards'] }
       ],

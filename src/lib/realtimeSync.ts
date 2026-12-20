@@ -1,4 +1,5 @@
 import { startPhonePrinting } from '@/lib/printJobs';
+import { startPurchaseSync } from '@/lib/purchaseStore';
 /**
  * Supabase Realtime Synchronization Bridge — Phase 3
  * 
@@ -312,6 +313,7 @@ export function subscribeToRealtime() {
         purgeLocalDeletedBin();
         startGuestIdPhotoArchive();
         startPhonePrinting();
+        startPurchaseSync();
       }
     });
 }
