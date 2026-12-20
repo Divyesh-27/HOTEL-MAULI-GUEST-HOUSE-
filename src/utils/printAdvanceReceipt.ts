@@ -15,6 +15,10 @@ interface PrintAdvanceProps {
   totalAdvancePaid: number; // Added back
   /** The booking's discount reason: "AC to Non AC Conversion" prints the rooms as Non-AC. */
   discountReason?: string;
+  /** The booking's discount: always taken off the room total (20 Dec 2026). */
+  discount?: number;
+  /** Show the discount as its own line; off = the total reads as the discounted one. */
+  showDiscountOnInvoice?: boolean;
 }
 
 export const printAdvanceReceipt = ({
@@ -27,6 +31,8 @@ export const printAdvanceReceipt = ({
   advancePayment,
   totalAdvancePaid,
   discountReason,
+  discount: rawDiscount = 0,
+  showDiscountOnInvoice = true,
 }: PrintAdvanceProps) => {
   let settings;
   try {
@@ -41,7 +47,11 @@ export const printAdvanceReceipt = ({
   const gstinHTML = `<p style="font-size: 11pt; margin: 3px 0 0 0; font-weight: bold;">GSTIN: ${getHotelGSTIN()}</p>`;
   
   // Calculate remaining balance for the receipt context
-  const remaining = roomTotal - totalAdvancePaid;
+  const discount = Math.max(0, Number(rawDiscount) || 0);
+  const showDiscount = discount > 0 && showDiscountOnInvoice;
+  const shownRoomTotal = showDiscount ? roomTotal : Math.max(0, roomTotal - discount);
+  const discountLabel = /ac to non ac/i.test(discountReason || '') ? 'AC to Non-AC discount' : 'Discount';
+  const remaining = Math.max(0, roomTotal - discount) - totalAdvancePaid;
 
   const content = `
     <div style="padding: 40px; border: 1px solid white; font-family: Arial, sans-serif;">
@@ -91,8 +101,12 @@ export const printAdvanceReceipt = ({
       <div style="width: 50%; margin-left: auto; font-size: 11pt; line-height: 1.8;">
         <div style="display: flex; justify-content: space-between;">
           <span>Estimated Room Total:</span>
-          <span>₹ ${roomTotal.toFixed(2)}</span>
+          <span>₹ ${shownRoomTotal.toFixed(2)}</span>
         </div>
+        ${showDiscount ? `<div style="display: flex; justify-content: space-between; color: #d9534f;">
+          <span>${discountLabel}:</span>
+          <span>(-) ₹ ${discount.toFixed(2)}</span>
+        </div>` : ''}
         <div style="display: flex; justify-content: space-between; font-weight: bold;">
           <span>Total Advance Paid:</span>
           <span>(-) ₹ ${totalAdvancePaid.toFixed(2)}</span>

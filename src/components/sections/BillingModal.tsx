@@ -91,6 +91,9 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
   
   const originalRoomTotal = dailyRent * days;
   const netRoomTotal = Math.max(0, originalRoomTotal - booking.discount);
+  // 20 Dec 2026: with the discount hidden, the room reads as the discounted rate from the start.
+  const roomRowAmount = (booking.discount > 0 && showDiscountOnInvoice) ? originalRoomTotal : netRoomTotal;
+  const roomRateText = days > 0 && roomRowAmount > 0 ? ` @ ₹${(roomRowAmount / days).toLocaleString('en-IN', { maximumFractionDigits: 2 })}/night` : '';
   const extrasTotal = booking.extras.reduce((sum, ex) => sum + ex.amt, 0);
   
   const rawGstInfo = (booking.gst_rate !== undefined && booking.total_gst !== undefined) ? {
@@ -199,9 +202,9 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
           <tbody>
             <tr>
               <td style="padding: 8px 0;">
-                Room Rent (${booking.roomNos.map(r => `Room ${r}`).join(', ')}) - ${days} Night(s)
+                Room Rent (${booking.roomNos.map(r => `Room ${r}`).join(', ')}) - ${days} Night(s)${roomRateText}
               </td>
-              <td style="text-align: right; padding: 8px 0;">${originalRoomTotal.toFixed(2)}</td>
+              <td style="text-align: right; padding: 8px 0;">${roomRowAmount.toFixed(2)}</td>
             </tr>
             ${(booking.discount > 0 && showDiscountOnInvoice) ? `
               <tr>

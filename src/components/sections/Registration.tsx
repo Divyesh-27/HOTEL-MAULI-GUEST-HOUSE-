@@ -446,6 +446,8 @@ const Registration = () => {
         advancePayment: advancePayments[0],
         totalAdvancePaid: formData.advance, // Added
         discountReason: formData.discountReason,
+        discount: formData.discount,
+        showDiscountOnInvoice: formData.showDiscountOnInvoice,
       });
     }
     

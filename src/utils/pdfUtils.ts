@@ -86,6 +86,8 @@ export const generateRecordInvoiceHTML = (record: any): string => {
   const days = record.days || 1;
   const originalRoomTotal = dailyRoomRate * days;
   const netRoomTotal = Math.max(0, originalRoomTotal - (record.discount || 0));
+  // 20 Dec 2026: with the discount hidden, the room reads as the discounted rate from the start.
+  const roomRowAmount = ((record.discount > 0) && (record.showDiscountOnInvoice ?? true)) ? originalRoomTotal : netRoomTotal;
 
   const gstInfo = calculateAccommodationGST(dailyRoomRate, days, record.discount || 0, (record.roomNos || []).length);
 
@@ -161,8 +163,8 @@ export const generateRecordInvoiceHTML = (record: any): string => {
             <tr>
               <td style="padding: 10px 0;">Room Accommodation (${(record.roomNos || []).join(', ')})</td>
               <td style="text-align: center;">${days}</td>
-              <td style="text-align: right;">₹${dailyRoomRate.toFixed(2)}</td>
-              <td style="text-align: right; font-weight: bold;">₹${originalRoomTotal.toFixed(2)}</td>
+              <td style="text-align: right;">₹${(roomRowAmount / days).toFixed(2)}</td>
+              <td style="text-align: right; font-weight: bold;">₹${roomRowAmount.toFixed(2)}</td>
             </tr>
             ${extras.map((e: any) => `
               <tr>
@@ -179,7 +181,7 @@ export const generateRecordInvoiceHTML = (record: any): string => {
       <div style="width: 50%; margin-left: auto; font-size: 11pt; line-height: 1.8;">
         <div style="display: flex; justify-content: space-between;">
           <span>Room Charges:</span>
-          <span>₹ ${originalRoomTotal.toFixed(2)}</span>
+          <span>₹ ${roomRowAmount.toFixed(2)}</span>
         </div>
         ${discountHtml}
         ${extrasTotal > 0 ? `
