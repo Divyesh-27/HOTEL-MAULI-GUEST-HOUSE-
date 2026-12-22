@@ -57,6 +57,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   vaultGet: (recordId) => ipcRenderer.invoke('vault:get', recordId),
   vaultDelete: (recordId) => ipcRenderer.invoke('vault:delete', recordId),
 
+  // --- Purchase bill photos ---
+  photoSave: (name, base64) => ipcRenderer.invoke('photo:save', name, base64),
+  photoRead: (name) => ipcRenderer.invoke('photo:read', name),
+  photoDelete: (name) => ipcRenderer.invoke('photo:delete', name),
+
   // --- Auto-Updater ---
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   installUpdate: () => ipcRenderer.invoke('update:install'),

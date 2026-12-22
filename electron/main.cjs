@@ -1082,6 +1082,36 @@ function registerIpcHandlers() {
     return true;
   });
 
+  // Purchase bill photos: plain JPEG files in the app's data folder, not in the
+  // database, so start-up stays fast. Fixed folder and strict file names.
+  const PHOTO_DIR = path.join(DATA_DIR, 'purchase-photos');
+  const photoPath = (name) => {
+    if (typeof name !== 'string' || !/^[A-Za-z0-9_-]{1,80}\.jpg$/.test(name)) throw new Error('Bad photo name');
+    return path.join(PHOTO_DIR, name);
+  };
+  const photoCall = (fn) => async (_e, ...args) => {
+    try {
+      return { success: true, ...(await fn(...args)) };
+    } catch (err) {
+      return { success: false, error: err?.message || String(err) };
+    }
+  };
+  ipcMain.handle('photo:save', photoCall(async (name, base64) => {
+    const p = photoPath(name);
+    const buf = Buffer.from(String(base64), 'base64');
+    if (!buf.length) throw new Error('Empty photo');
+    fs.mkdirSync(PHOTO_DIR, { recursive: true });
+    // Written beside it first, so a power cut never leaves half a photo.
+    await fs.promises.writeFile(`${p}.tmp`, buf);
+    await fs.promises.rename(`${p}.tmp`, p);
+  }));
+  ipcMain.handle('photo:read', photoCall(async (name) => ({
+    dataUrl: 'data:image/jpeg;base64,' + (await fs.promises.readFile(photoPath(name))).toString('base64'),
+  })));
+  ipcMain.handle('photo:delete', photoCall(async (name) => {
+    await fs.promises.rm(photoPath(name), { force: true });
+  }));
+
   // Windows Quick Assist, for remote help (Admin > Developer Tools). Fixed
   // targets only: nothing from the page decides what is opened.
   ipcMain.handle('support:quickAssist', async (_e, action) => {

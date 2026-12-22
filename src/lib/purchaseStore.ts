@@ -1,237 +1,237 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import type { RealtimeChannel } from '@supabase/supabase-js';
-import { supabase } from '@/lib/supabaseBridge';
+import { hasCloudSession, supabase } from '@/lib/supabaseBridge';
 import { getDesktopDeviceId } from '@/lib/deviceId';
 import { generateUUID } from '@/lib/uuid';
-import { toLocalDateString } from '@/utils/dateUtils';
-import {
-  adjustmentFor,
-  checkBill,
-  checkItem,
-  checkMove,
-  stockByItem,
-  type PurchaseBill,
-  type PurchaseItem,
-  type StockMove,
-} from '@/utils/purchaseUtils';
+import { isIdPhotoKeeper } from '@/lib/guestIdPhotos';
+import { downloadPhoto, keepPhoto, readPhoto, removeCloudPhotos, removePhoto, thumbOf } from '@/lib/purchasePhotos';
+import { hasVendor, purchaseFromRow, vendorFromRow, type InventoryPurchase, type InventoryVendor } from '@/utils/purchaseUtils';
 
 /**
- * Purchase on the PC (20 Dec 2026). The cloud tables are shared with the
- * phone; this store keeps a full copy in the PC's own database (the same
- * key-value store as the rest of the app), loaded from the cloud, kept live,
- * and saved to the cloud first. Saving needs the internet; the copy can
- * always be read.
+ * Inventory on the PC (22 Dec 2026): purchase bills and vendors, the same as
+ * Mauli Bhoj. Saved on this PC first, so it works without internet; changes
+ * wait here (`dirty`) and are sent by the 30-second background sync. The
+ * newest change wins when a bill was edited in two places.
  */
 
-type Table = 'purchase_items' | 'purchase_bills' | 'purchase_stock_moves';
+type Table = 'inventory_purchases' | 'inventory_vendors';
+type Local<T> = T & { dirty?: boolean };
+const KEY = { inventory_purchases: 'purchases', inventory_vendors: 'vendors' } as const;
+const TABLES = Object.keys(KEY) as Table[];
 
 const storage: StateStorage = {
   getItem: async (name) => {
-    const api = (window as any).electronAPI;
-    if (api) {
-      const data = await api.get(name);
-      return data ? JSON.stringify(data) : null;
-    }
-    return localStorage.getItem(name);
+    const api = window.electronAPI;
+    if (!api) return localStorage.getItem(name);
+    const data = await api.get(name);
+    return data ? JSON.stringify(data) : null;
   },
   setItem: async (name, value) => {
-    const api = (window as any).electronAPI;
+    const api = window.electronAPI;
     if (api) await api.set(name, JSON.parse(value));
     else localStorage.setItem(name, value);
   },
   removeItem: async (name) => {
-    const api = (window as any).electronAPI;
+    const api = window.electronAPI;
     if (api) await api.delete(name);
     else localStorage.removeItem(name);
   },
 };
 
-interface PurchaseState {
-  items: PurchaseItem[];
-  bills: PurchaseBill[];
-  moves: StockMove[];
-  loadedAt: string | null;
-  loading: boolean;
-  error: string | null;
-  refresh: () => Promise<void>;
-  saveItem: (item: Omit<PurchaseItem, 'id'> & { id?: string }, stockNow?: number) => Promise<void>;
-  deleteItem: (id: string) => Promise<void>;
-  saveBill: (bill: Omit<PurchaseBill, 'id'> & { id?: string }) => Promise<void>;
-  deleteBill: (id: string) => Promise<void>;
-  addMove: (move: Omit<StockMove, 'id' | 'item_name'>) => Promise<void>;
-  deleteMove: (id: string) => Promise<void>;
-  apply: (table: Table, row: any) => void;
+interface InventoryState {
+  purchases: Local<InventoryPurchase>[];
+  vendors: Local<InventoryVendor>[];
+  /** Goes up when photos arrive from a phone, so the pictures load again. */
+  photosVer: number;
 }
 
-const keyOf: Record<Table, 'items' | 'bills' | 'moves'> = {
-  purchase_items: 'items',
-  purchase_bills: 'bills',
-  purchase_stock_moves: 'moves',
-};
-
-const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-function normalise(table: Table, r: any): any {
-  if (table === 'purchase_items') return { ...r, opening_quantity: num(r.opening_quantity), min_quantity: num(r.min_quantity), purchase_price: num(r.purchase_price) };
-  if (table === 'purchase_bills') return { ...r, invoice_amount: num(r.invoice_amount), gst_amount: num(r.gst_amount), total_amount: num(r.total_amount) };
-  return { ...r, quantity_added: num(r.quantity_added), quantity_removed: num(r.quantity_removed) };
-}
-
-function needCloud() {
-  if (!supabase) throw new Error('Cloud is not set up on this PC.');
-  if (typeof navigator !== 'undefined' && !navigator.onLine) throw new Error('No internet. Saving purchases needs the internet so the phone gets it too.');
-  return supabase;
-}
-
-/** Upserts one row; a newer copy in the cloud (changed on the phone) is refused. */
-async function write(table: Table, row: any, prev: { version?: number } | undefined): Promise<any> {
-  const db = needCloud();
-  const now = new Date().toISOString();
-  const full = { ...row, updated_at: now, version: (prev?.version ?? 0) + 1, source: 'desktop', device: getDesktopDeviceId() };
-  if (prev) {
-    const { data, error } = await db.from(table).update(full).eq('id', row.id).eq('version', prev.version ?? 1).select().maybeSingle();
-    if (error) throw new Error(error.message);
-    if (!data) throw new Error('This was changed on another device just now. It has been reloaded; please try again.');
-    return data;
-  }
-  const { data, error } = await db.from(table).insert({ ...full, created_at: now }).select().single();
-  if (error) throw new Error(error.message);
-  return data;
-}
-
-export const usePurchase = create<PurchaseState>()(
-  persist(
-    (set, get) => ({
-      items: [],
-      bills: [],
-      moves: [],
-      loadedAt: null,
-      loading: false,
-      error: null,
-
-      apply: (table, raw) => {
-        const row = normalise(table, raw);
-        const key = keyOf[table];
-        set((s) => {
-          const list = s[key] as any[];
-          const i = list.findIndex((x) => x.id === row.id);
-          if (i >= 0 && (list[i].version ?? 0) > (row.version ?? 0)) return {};
-          const next = i >= 0 ? list.map((x, k) => (k === i ? row : x)) : [...list, row];
-          return { [key]: next } as Partial<PurchaseState>;
-        });
-      },
-
-      refresh: async () => {
-        if (!supabase) return;
-        set({ loading: true, error: null });
-        try {
-          const [it, bi, mo] = await Promise.all([
-            supabase.from('purchase_items').select('*'),
-            supabase.from('purchase_bills').select('*'),
-            supabase.from('purchase_stock_moves').select('*'),
-          ]);
-          const err = it.error || bi.error || mo.error;
-          if (err) throw new Error(err.message);
-          set({
-            items: (it.data ?? []).map((r) => normalise('purchase_items', r)),
-            bills: (bi.data ?? []).map((r) => normalise('purchase_bills', r)),
-            moves: (mo.data ?? []).map((r) => normalise('purchase_stock_moves', r)),
-            loadedAt: new Date().toISOString(),
-            loading: false,
-          });
-        } catch (e) {
-          set({ loading: false, error: e instanceof Error ? e.message : String(e) });
-        }
-      },
-
-      saveItem: async (input, stockNow) => {
-        const draft = { ...input, item_name: input.item_name.trim(), id: input.id || generateUUID() } as PurchaseItem;
-        const ok = checkItem(draft);
-        if ('error' in ok) throw new Error(ok.error);
-        const prev = get().items.find((i) => i.id === draft.id);
-        const { deleted_at: _d, created_at: _c, updated_at: _u, version: _v, source: _s, device: _dv, ...cols } = draft;
-        const saved = await write('purchase_items', cols, prev);
-        get().apply('purchase_items', saved);
-        // A changed stock count on an existing item becomes an Adjustment move.
-        if (prev && stockNow !== undefined) {
-          const current = stockByItem(get().items, get().moves).get(prev.id) ?? 0;
-          const adj = adjustmentFor(saved, current, stockNow, toLocalDateString(), generateUUID());
-          if (adj) get().apply('purchase_stock_moves', await write('purchase_stock_moves', adj, undefined));
-        }
-      },
-
-      deleteItem: async (id) => {
-        const prev = get().items.find((i) => i.id === id);
-        if (!prev) return;
-        get().apply('purchase_items', await write('purchase_items', { id, deleted_at: new Date().toISOString() }, prev));
-      },
-
-      saveBill: async (input) => {
-        const draft = { ...input, vendor: input.vendor.trim(), id: input.id || generateUUID() } as PurchaseBill;
-        const ok = checkBill(draft);
-        if ('error' in ok) throw new Error(ok.error);
-        const prev = get().bills.find((b) => b.id === draft.id);
-        const { deleted_at: _d, created_at: _c, updated_at: _u, version: _v, source: _s, device: _dv, ...cols } = draft;
-        get().apply('purchase_bills', await write('purchase_bills', cols, prev));
-      },
-
-      deleteBill: async (id) => {
-        const prev = get().bills.find((b) => b.id === id);
-        if (!prev) return;
-        get().apply('purchase_bills', await write('purchase_bills', { id, deleted_at: new Date().toISOString() }, prev));
-      },
-
-      addMove: async (input) => {
-        const item = get().items.find((i) => i.id === input.item_id && !i.deleted_at);
-        const current = item ? stockByItem(get().items, get().moves).get(item.id) : undefined;
-        const ok = checkMove(input, current);
-        if ('error' in ok) throw new Error(ok.error);
-        const row = { ...input, id: generateUUID(), item_name: item!.item_name };
-        get().apply('purchase_stock_moves', await write('purchase_stock_moves', row, undefined));
-      },
-
-      deleteMove: async (id) => {
-        const prev = get().moves.find((m) => m.id === id);
-        if (!prev) return;
-        get().apply('purchase_stock_moves', await write('purchase_stock_moves', { id, deleted_at: new Date().toISOString() }, prev));
-      },
-    }),
-    {
-      name: 'purchase-store',
-      storage: createJSONStorage(() => storage),
-      partialize: (s) => ({ items: s.items, bills: s.bills, moves: s.moves, loadedAt: s.loadedAt }),
-    },
-  ),
+export const useInventory = create<InventoryState>()(
+  persist((): InventoryState => ({ purchases: [], vendors: [], photosVer: 0 }), {
+    name: 'inventory-store',
+    storage: createJSONStorage(() => storage),
+    partialize: (s) => ({ purchases: s.purchases, vendors: s.vendors }) as InventoryState,
+  }),
 );
 
-/** Background sync: rows changed since `since`. Only the changed ones are read. */
-export async function pullPurchaseChanges(since: string): Promise<boolean> {
+/** The saved copy must be loaded before anything is written, or it would be overwritten. */
+const loaded = () =>
+  new Promise<void>((resolve) => {
+    if (useInventory.persist.hasHydrated()) resolve();
+    else useInventory.persist.onFinishHydration(() => resolve());
+  });
+
+const rowsOf = (table: Table) => useInventory.getState()[KEY[table]] as Local<InventoryPurchase & InventoryVendor>[];
+const time = (iso?: string | null) => Date.parse(iso || '') || 0;
+
+function store(table: Table, row: any) {
+  const list = rowsOf(table);
+  const next = list.some((r) => r.id === row.id) ? list.map((r) => (r.id === row.id ? row : r)) : [...list, row];
+  useInventory.setState({ [KEY[table]]: next } as Partial<InventoryState>);
+}
+
+/** A row from the cloud. A change waiting on this PC is kept until it is sent. */
+function applyRow(table: Table, raw: any) {
+  const row = table === 'inventory_purchases' ? purchaseFromRow(raw) : vendorFromRow(raw);
+  const prev = rowsOf(table).find((r) => r.id === row.id);
+  if (prev && (prev.dirty || time(prev.updated_at) > time(row.updated_at))) return;
+  if (prev && prev.updated_at === row.updated_at && prev.version === row.version) return;
+  store(table, row);
+  if (table === 'inventory_purchases' && row.deleted_at && prev && !prev.deleted_at) {
+    // Deleted on a phone: its photos go from here too.
+    const names = (row as InventoryPurchase).bill_photos;
+    void Promise.all(names.map(removePhoto)).then(() => removeCloudPhotos(names)).catch(() => undefined);
+  }
+}
+
+async function put(table: Table, row: any): Promise<void> {
+  await loaded();
+  const prev = rowsOf(table).find((r) => r.id === row.id);
+  const now = new Date().toISOString();
+  store(table, { ...row, created_at: prev?.created_at ?? now, updated_at: now, version: prev?.version ?? 0, source: 'desktop', device: getDesktopDeviceId(), dirty: true });
+  void sendInventory();
+}
+
+export async function savePurchase(p: InventoryPurchase): Promise<void> {
+  await put('inventory_purchases', p);
+  // A new shop name becomes a vendor, so it can be picked next time.
+  const vendors = useInventory.getState().vendors.filter((v) => !v.deleted_at);
+  if (p.shop && !hasVendor(vendors, p.shop)) await put('inventory_vendors', { id: generateUUID(), name: p.shop, phone: '' });
+}
+
+export async function deletePurchase(p: InventoryPurchase): Promise<void> {
+  await put('inventory_purchases', { ...p, deleted_at: new Date().toISOString() });
+  for (const name of p.bill_photos) await removePhoto(name);
+}
+
+const canSync = async () => !!supabase && (typeof navigator === 'undefined' || navigator.onLine) && (await hasCloudSession());
+
+let sending = false;
+/** Sends the changes waiting on this PC. Safe to call often. */
+export async function sendInventory(): Promise<boolean> {
+  await loaded();
+  if (sending) return true;
+  if (!TABLES.some((t) => rowsOf(t).some((r) => r.dirty))) return true;
+  sending = true;
+  try {
+    if (!(await canSync())) return false;
+    for (const table of TABLES) {
+      for (const row of rowsOf(table).filter((r) => r.dirty)) {
+        const cur = await supabase!.from(table).select('*').eq('id', row.id).maybeSingle();
+        if (cur.error) throw new Error(cur.error.message);
+        if (cur.data && time((cur.data as any).updated_at) > time(row.updated_at)) {
+          store(table, { ...row, dirty: false });
+          applyRow(table, cur.data);
+          continue;
+        }
+        const { dirty: _d, ...cols } = row;
+        const sent = { ...cols, version: ((cur.data as any)?.version ?? 0) + 1 };
+        const { error } = await supabase!.from(table).upsert(sent as any, { onConflict: 'id' });
+        if (error) throw new Error(error.message);
+        if (row.deleted_at && row.bill_photos?.length) await removeCloudPhotos(row.bill_photos);
+        // Edited again while it was being sent: that change still has to go.
+        const now = rowsOf(table).find((r) => r.id === row.id);
+        if (now?.updated_at === row.updated_at) store(table, sent);
+      }
+    }
+    return true;
+  } catch (e) {
+    console.warn('[Inventory] not sent yet:', e);
+    return false;
+  } finally {
+    sending = false;
+  }
+}
+
+const havePhoto = new Set<string>(); // checked once per app start
+let fetching = false;
+let lastTry = 0;
+/**
+ * Copies bill photos taken on a phone to this PC. The lodge computer ("Save
+ * guest ID photos here") then removes the cloud copy: the PC keeps the original.
+ */
+export async function fetchPurchasePhotos(): Promise<void> {
+  if (fetching || !window.electronAPI?.photoRead) return;
+  fetching = true;
+  let changed = false;
+  const kept: string[] = [];
+  const retry = Date.now() - lastTry > 55_000;
+  try {
+    for (const p of useInventory.getState().purchases) {
+      if (p.deleted_at) continue;
+      for (const name of p.bill_photos) {
+        if (havePhoto.has(name)) continue;
+        if (!(await readPhoto(thumbOf(name)))) {
+          if (!retry && missing.has(name)) continue;
+          lastTry = Date.now();
+          const data = await downloadPhoto(name).catch(() => null);
+          if (!data) {
+            missing.add(name); // still on the phone; tried again later
+            continue;
+          }
+          await keepPhoto(name, data);
+          changed = true;
+          kept.push(name);
+        } else if (p.source === 'mobile') {
+          kept.push(name); // in case the last clean-up was cut short
+        }
+        missing.delete(name);
+        havePhoto.add(name);
+      }
+    }
+    if (kept.length && isIdPhotoKeeper()) {
+      const safe: string[] = [];
+      for (const n of kept) if (await readPhoto(n)) safe.push(n);
+      await removeCloudPhotos(safe);
+    }
+  } catch (e) {
+    console.warn('[Inventory] photos wait for the next round:', e);
+  } finally {
+    fetching = false;
+  }
+  if (changed) useInventory.setState((s) => ({ photosVer: s.photosVer + 1 }));
+}
+const missing = new Set<string>();
+
+const PAGE = 1000;
+async function readAll(table: Table, since?: string): Promise<any[]> {
+  const out: any[] = [];
+  for (let from = 0; ; from += PAGE) {
+    let q = supabase!.from(table).select('*').order('id').range(from, from + PAGE - 1);
+    if (since) q = q.gt('updated_at', since);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []));
+    if ((data ?? []).length < PAGE) return out;
+  }
+}
+
+/** One background sync round: send what waits, read what changed since `since` (everything when left out). */
+export async function pullPurchaseChanges(since?: string): Promise<boolean> {
   if (!supabase) return false;
-  const tables = Object.keys(keyOf) as Table[];
-  const res = await Promise.all(tables.map((t) => supabase!.from(t).select('*').gt('updated_at', since)));
-  res.forEach((r, i) => (r.data ?? []).forEach((row) => usePurchase.getState().apply(tables[i], row)));
-  const ok = res.every((r) => !r.error);
-  if (ok) usePurchase.setState({ loadedAt: new Date().toISOString(), error: null });
-  return ok;
+  await loaded();
+  const sent = await sendInventory();
+  try {
+    for (const t of TABLES) for (const row of await readAll(t, since)) applyRow(t, row);
+  } catch (e) {
+    console.warn('[Inventory] not loaded:', e);
+    return false;
+  }
+  void fetchPurchasePhotos();
+  return sent;
 }
 
 let channel: RealtimeChannel | null = null;
 
-/** Loads Purchase from the cloud and keeps it live (called after sign-in). */
+/** Loads Inventory from the cloud and keeps it live (called after sign-in). */
 export function startPurchaseSync(): void {
   if (!supabase || channel) return;
-  const { apply, refresh } = usePurchase.getState();
-  channel = supabase.channel('purchase');
-  for (const table of Object.keys(keyOf) as Table[]) {
+  channel = supabase.channel('inventory');
+  for (const table of TABLES) {
     channel.on('postgres_changes', { event: '*', schema: 'public', table }, (p) => {
-      if (p.new && (p.new as any).id) apply(table, p.new);
+      if ((p.new as any)?.id) void loaded().then(() => applyRow(table, p.new)).then(() => fetchPurchasePhotos());
     });
   }
   channel.subscribe();
-  void refresh();
-}
-
-export function stopPurchaseSync(): void {
-  if (channel && supabase) void supabase.removeChannel(channel);
-  channel = null;
+  void pullPurchaseChanges();
 }
