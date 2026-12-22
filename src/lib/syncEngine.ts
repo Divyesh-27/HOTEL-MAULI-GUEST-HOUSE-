@@ -30,6 +30,7 @@ export interface SyncOperation {
   payload?: any;
   timestamp: string;
   retry_count?: number;
+  error_message?: string | null;
   status?: string;
   device?: string;
   checksum?: string;
@@ -162,6 +163,11 @@ function isAuthError(error: any): boolean {
   );
 }
 
+/** No internet, a busy server, or signed out: the same change will go through later. */
+function isTemporaryError(message?: string | null): boolean {
+  return /fetch|network|timeout|timed out|aborted|\b5\d\d\b|gateway|temporarily|unavailable|too many|jwt|unauthorized|not authenticated/i.test(message || '');
+}
+
 // Helper to detect 4xx deterministic client errors that will never succeed on retry
 function isDeterministicClientError(error: any): boolean {
   if (!error) return false;
@@ -176,12 +182,7 @@ function isDeterministicClientError(error: any): boolean {
   }
   const msg = (error.message || String(error)).toLowerCase();
   if (
-    msg.includes('400') ||
-    msg.includes('401') ||
-    msg.includes('403') ||
-    msg.includes('404') ||
-    msg.includes('409') ||
-    msg.includes('422') ||
+    /\b(400|404|409|422)\b/.test(msg) ||
     msg.includes('not found') ||
     msg.includes('jwt') ||
     msg.includes('unauthorized') ||
@@ -316,10 +317,11 @@ async function processQueue() {
   _needsCloudSignIn = false;
 
   isProcessing = true;
-  _currentStatus = 'Synchronizing';
 
   try {
     const pending = await getPendingFromSQLite();
+    // Only "syncing" when there is something to send, so the icon does not blink every 30 seconds.
+    if (pending.length > 0) _currentStatus = 'Synchronizing';
 
     if (pending.length === 0) {
       _currentStatus = navigator.onLine && isSupabaseAvailable() ? 'Connected' : 'Offline';
@@ -330,8 +332,9 @@ async function processQueue() {
     let allSucceeded = true;
 
     for (const op of pending) {
-      // Check max retries
-      if ((op.retry_count || 0) >= 10) {
+      // Check max retries. No internet, a busy server or an expired sign-in is
+      // never a reason to give up on a change: only a real refusal counts.
+      if ((op.retry_count || 0) >= 10 && !isTemporaryError(op.error_message)) {
         await updateQueueStatus(op.operation_id, 'Failed', 'Max retries exceeded');
         await addSyncLog({
           module: op.module,
@@ -392,6 +395,8 @@ async function processQueue() {
           duration_ms: duration,
           error_message: result.error,
         });
+        // Keep the order: a newer change to the same record must not go first.
+        if (isTemporaryError(result.error)) break;
       }
     }
 
@@ -611,6 +616,16 @@ export function needsCloudSignIn(): boolean {
 export function triggerSyncNow(): void {
   consecutiveFailures = 0;
   triggerProcessing();
+}
+
+/** The 30-second background round: send the queue without cutting short a retry in progress. */
+export function sendWaitingChanges(): void {
+  if (!isProcessing) triggerProcessing();
+}
+
+/** The background sync reached the cloud: the header shows this time. */
+export function markSynced(): void {
+  _lastSuccessfulSync = new Date().toISOString();
 }
 
 export function getCurrentStatus(): SyncDiagnostics['status'] {

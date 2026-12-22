@@ -17,7 +17,7 @@ import {
   triggerSyncNow,
   needsCloudSignIn,
 } from '@/lib/syncEngine';
-import { subscribeToRealtime, unsubscribeFromRealtime } from '@/lib/realtimeSync';
+import { startBackgroundSync, stopBackgroundSync, subscribeToRealtime, syncRound, unsubscribeFromRealtime } from '@/lib/realtimeSync';
 import { isSupabaseAvailable } from '@/lib/supabaseBridge';
 
 export const useSync = () => {
@@ -48,6 +48,8 @@ export const useSync = () => {
     // 1. Start the SQLite queue worker & Supabase Realtime bridge on mount
     startSyncEngine();
     subscribeToRealtime();
+    // Keeps sending and receiving every 30 seconds on its own.
+    startBackgroundSync();
 
     // 2. Refresh diagnostics initially and every 2 seconds
     refreshDiagnostics();
@@ -57,6 +59,7 @@ export const useSync = () => {
 
     return () => {
       clearInterval(interval);
+      stopBackgroundSync();
       unsubscribeFromRealtime();
     };
   }, [refreshDiagnostics]);
@@ -65,6 +68,7 @@ export const useSync = () => {
     // Kick background sync engine immediately (startSyncEngine is a no-op after the first call)
     startSyncEngine();
     triggerSyncNow();
+    syncRound();
     await refreshDiagnostics();
   }, [refreshDiagnostics]);
 

@@ -13,7 +13,12 @@ const sectionTitles: Record<string, string> = {
   revenue: 'Revenue',
   admin: 'Admin Controls',
   staff: 'Staff & Salary',
+  online: 'Online Bookings',
+  purchase: 'Inventory',
 };
+
+/** 4:27 PM */
+const clock = (d: Date) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 
 const Header = () => {
   const currentSection = useStore(state => state.currentSection);
@@ -57,11 +62,11 @@ const Header = () => {
               syncError ? 'bg-destructive/10 border-destructive text-destructive hover:bg-destructive/20' :
               'bg-secondary border-border hover:bg-secondary/80 text-primary'
             }`}
-            title={syncError ? `Sync Error: ${syncError}` : lastSynced ? `Last Synced: ${lastSynced.toLocaleTimeString()}` : 'Click to Sync'}
+            title={syncError ? `Sync Error: ${syncError}` : lastSynced ? `Last synced ${clock(lastSynced)}. Syncs by itself every 30 seconds.` : 'Syncs by itself every 30 seconds'}
           >
             {isSyncing ? <CloudUpload className="h-5 w-5" /> : (!isConnected || syncError) ? <CloudOff className="h-5 w-5" /> : <Cloud className="h-5 w-5" />}
           </button>
-          {lastSynced && !syncError && <span className="text-[11px] text-muted-foreground mt-0.5">Synced {lastSynced.getHours()}:{lastSynced.getMinutes().toString().padStart(2, '0')}</span>}
+          {lastSynced && isConnected && !syncError && <span className="text-[11px] text-muted-foreground mt-0.5 whitespace-nowrap">Synced {clock(lastSynced)}</span>}
           {!isConnected && !syncError && <span className="text-[11px] text-orange-500 mt-0.5">{needsSignIn ? 'Sign in to cloud' : 'Offline'}</span>}
         </div>
 

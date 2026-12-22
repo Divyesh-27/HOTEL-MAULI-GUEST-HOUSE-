@@ -347,8 +347,9 @@ const Registration = () => {
     }
 
     const extras = [];
-    if (formData.extraNote && formData.extraAmt > 0) {
-      extras.push({ desc: formData.extraNote, amt: formData.extraAmt });
+    if (formData.extraAmt > 0) {
+      // An amount without a note was dropped without a word before.
+      extras.push({ desc: formData.extraNote.trim() || 'Extra charge', amt: formData.extraAmt });
     }
 
     // Get day-wise bill number
@@ -448,6 +449,8 @@ const Registration = () => {
         discountReason: formData.discountReason,
         discount: formData.discount,
         showDiscountOnInvoice: formData.showDiscountOnInvoice,
+        days: formData.days,
+        extras,
       });
     }
     

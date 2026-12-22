@@ -1,5 +1,5 @@
 import { isConvertedToNonAc, roomsWithDetails } from '@/utils/roomLabel';
-import { personsForBill } from '@/utils/people';
+import { daysLabel, personsForBill } from '@/utils/people';
 import { PaymentQrButton } from '@/components/PaymentQrButton';
 import { useState, useEffect } from 'react';
 import { X, Printer, Plus } from 'lucide-react';
@@ -123,7 +123,7 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
   const remaining = totalAmount - totalAdvancePaid;
 
   const extrasLabel = booking.extras.length > 0 
-    ? booking.extras.map(e => e.desc).join(' + ') 
+    ? (booking.extras.length > 1 ? 'Extra Charges' : booking.extras[0].desc || 'Extra Charges')
     : 'Custom Charges';
 
   const handleAddAdvance = () => {
@@ -188,6 +188,7 @@ const BillingModal = ({ booking, onClose, mode = 'checkout' }: BillingModalProps
             <div><strong>Date:</strong> ${formatDateDDMMYYYY(new Date(checkOutTime))}</div>
             <div><strong>Check-In:</strong> ${formatDateTimeDDMMYYYY(new Date(checkInTime))}</div>
             <div><strong>Check-Out:</strong> ${formatDateTimeDDMMYYYY(new Date(checkOutTime))}</div>
+            <div><strong>No. of Days:</strong> ${daysLabel(days)}</div>
             <div><strong>Room No(s):</strong> ${roomsWithDetails(booking.roomNos, useStore.getState().rooms || [], { asNonAc: isConvertedToNonAc({ discountReason }) })}</div>
           </div>
         </div>

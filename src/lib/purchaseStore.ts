@@ -204,6 +204,17 @@ export const usePurchase = create<PurchaseState>()(
   ),
 );
 
+/** Background sync: rows changed since `since`. Only the changed ones are read. */
+export async function pullPurchaseChanges(since: string): Promise<boolean> {
+  if (!supabase) return false;
+  const tables = Object.keys(keyOf) as Table[];
+  const res = await Promise.all(tables.map((t) => supabase!.from(t).select('*').gt('updated_at', since)));
+  res.forEach((r, i) => (r.data ?? []).forEach((row) => usePurchase.getState().apply(tables[i], row)));
+  const ok = res.every((r) => !r.error);
+  if (ok) usePurchase.setState({ loadedAt: new Date().toISOString(), error: null });
+  return ok;
+}
+
 let channel: RealtimeChannel | null = null;
 
 /** Loads Purchase from the cloud and keeps it live (called after sign-in). */

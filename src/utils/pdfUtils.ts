@@ -1,5 +1,5 @@
 import { isConvertedToNonAc, roomsWithDetails } from '@/utils/roomLabel';
-import { personsForBill } from '@/utils/people';
+import { daysLabel, personsForBill } from '@/utils/people';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import mauliLogo from '@/assets/mauli-logo.png';
@@ -68,7 +68,7 @@ export const generateRecordInvoiceHTML = (record: any): string => {
 
   const extras = record.extras || [];
   const extrasTotal = extras.reduce((acc: number, curr: any) => acc + (curr.amt || 0), 0);
-  const extrasLabel = extras.length > 0 ? extras.map((e: any) => e.desc).join(', ') : 'Extra Charges';
+  const extrasLabel = extras.length === 1 ? extras[0].desc || 'Extra Charges' : 'Extra Charges';
 
   const totalAmount = record.finalAmount || record.totalPaid || 0;
   const remaining = Math.max(0, totalAmount - totalAdvancePaid);
@@ -144,6 +144,7 @@ export const generateRecordInvoiceHTML = (record: any): string => {
           <div><strong>Date:</strong> ${formatDateDDMMYYYY(record.checkoutDate || new Date())}</div>
           <div><strong>Check-In:</strong> ${record.checkIn ? formatDateTimeDDMMYYYY(record.checkIn) : '-'}</div>
           <div><strong>Check-Out:</strong> ${formatDateTimeDDMMYYYY(record.checkoutDate || new Date())}</div>
+          <div><strong>No. of Days:</strong> ${daysLabel(record.days)}</div>
         </div>
       </div>
 

@@ -586,6 +586,17 @@ function registerIpcHandlers() {
   });
 
   // --- Sync Queue IPC ---
+  // A change that was being sent when the app closed stayed 'Uploading' and was
+  // never picked up again. Older ones are left alone: newer data has gone since.
+  try {
+    if (database) {
+      database.run("UPDATE sync_queue SET status = 'Pending' WHERE status = 'Uploading' AND timestamp > ?", [new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()]);
+      database.run("UPDATE sync_queue SET status = 'Failed', error_message = 'Interrupted while sending' WHERE status = 'Uploading'");
+    }
+  } catch (err) {
+    console.error('[SyncQueue] Could not reset interrupted uploads:', err);
+  }
+
   ipcMain.handle('sync:enqueue', (_event, operation) => {
     if (!database) return false;
     try {
@@ -632,27 +643,9 @@ function registerIpcHandlers() {
   ipcMain.handle('sync:updateStatus', (_event, operationId, status, errorMessage) => {
     if (!database) return false;
     try {
-      // Check if error is a deterministic 4xx client error (400, 401, 403, 404, 409, 422)
-      let finalStatus = status;
-      if (errorMessage && typeof errorMessage === 'string') {
-        const lower = errorMessage.toLowerCase();
-        if (
-          lower.includes('400') ||
-          lower.includes('401') ||
-          lower.includes('403') ||
-          lower.includes('404') ||
-          lower.includes('409') ||
-          lower.includes('422') ||
-          lower.includes('deterministic') ||
-          lower.includes('unauthorized') ||
-          lower.includes('forbidden') ||
-          lower.includes('not found') ||
-          lower.includes('duplicate key') ||
-          lower.includes('violates foreign key')
-        ) {
-          finalStatus = 'Failed'; // Stop retrying deterministic 4xx client errors
-        }
-      }
+      // The sync engine decides what is a real refusal and what is only temporary
+      // (no internet, expired sign-in). Guessing again here lost changes for good.
+      const finalStatus = status;
 
       if (finalStatus === 'Completed') {
         database.run('DELETE FROM sync_queue WHERE operation_id = ?', [operationId]);
@@ -1089,6 +1082,31 @@ function registerIpcHandlers() {
     return true;
   });
 
+  // Windows Quick Assist, for remote help (Admin > Developer Tools). Fixed
+  // targets only: nothing from the page decides what is opened.
+  ipcMain.handle('support:quickAssist', async (_e, action) => {
+    if (process.platform !== 'win32') return { success: false, error: 'Quick Assist is only on Windows.' };
+    try {
+      if (action === 'install') {
+        await shell.openExternal('ms-windows-store://pdp/?ProductId=9P7BP5VNWKX5');
+        return { success: true };
+      }
+      if (app.getApplicationNameForProtocol('ms-quick-assist:')) {
+        await shell.openExternal('ms-quick-assist:');
+        return { success: true };
+      }
+      // Older Windows 10 has it as a system program.
+      const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'quickassist.exe');
+      if (fs.existsSync(exe)) {
+        const err = await shell.openPath(exe);
+        return err ? { success: false, error: err } : { success: true };
+      }
+      return { success: false, missing: true, error: 'Quick Assist is not installed on this PC.' };
+    } catch (err) {
+      return { success: false, error: err?.message || String(err) };
+    }
+  });
+
   ipcMain.handle('secure:available', () => secureAvailable());
   ipcMain.handle('secure:get', (_e, key) => {
     if (!secureAvailable()) return null;
@@ -1153,6 +1171,8 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, 'preload.cjs'),
+      // Keep the 30-second sync on time while the window is minimised.
+      backgroundThrottling: false,
     },
   });
 

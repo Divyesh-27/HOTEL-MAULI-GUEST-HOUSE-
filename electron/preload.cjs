@@ -39,6 +39,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   printList: () => ipcRenderer.invoke('print:list'),
   printSilent: (args) => ipcRenderer.invoke('print:silent', args),
 
+  // --- Remote help ---
+  openQuickAssist: (action) => ipcRenderer.invoke('support:quickAssist', action),
+
   // --- Secure store (safeStorage) ---
   secureAvailable: () => ipcRenderer.invoke('secure:available'),
   secureGet: (key) => ipcRenderer.invoke('secure:get', key),

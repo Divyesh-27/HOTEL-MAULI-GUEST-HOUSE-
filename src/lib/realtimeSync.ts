@@ -1,5 +1,5 @@
 import { startPhonePrinting } from '@/lib/printJobs';
-import { startPurchaseSync } from '@/lib/purchaseStore';
+import { pullPurchaseChanges, startPurchaseSync } from '@/lib/purchaseStore';
 /**
  * Supabase Realtime Synchronization Bridge — Phase 3
  * 
@@ -27,7 +27,7 @@ import {
 } from '@/lib/staffRows';
 import { supabase, isSupabaseAvailable, hasCloudSession } from '@/lib/supabaseBridge';
 import { useStore, type DeletedHistoryRecord } from '@/store/useStore';
-import { logSyncConflict } from '@/lib/syncEngine';
+import { getQueueSize, logSyncConflict, markSynced, sendWaitingChanges } from '@/lib/syncEngine';
 import {
   pushBookingToCloud, pushHistoryToCloud, pushRoomStatusToCloud, deleteRoomStatusFromCloud, pushRevenueForRecord, uploadAllStaffOnce,
 } from '@/lib/syncActions';
@@ -106,28 +106,7 @@ export function subscribeToRealtime() {
         return;
       }
 
-      if (newRow && newRow.room_no) {
-        const roomObj: Room = {
-          roomNo: newRow.room_no,
-          category: newRow.category || 'AC',
-          bedType: newRow.bed_type || 'Double Bed',
-          rent: Number(newRow.rent || 0),
-          roomName: newRow.room_name || undefined,
-          roomType: newRow.room_type || undefined,
-          floor: newRow.floor || undefined,
-          description: newRow.description || undefined,
-          updated_at: newRow.updated_at || new Date().toISOString(),
-          version: newRow.version || 1,
-          source: newRow.source || 'cloud',
-        };
-
-        const exists = state.rooms.some(r => r.roomNo === roomObj.roomNo);
-        if (exists) {
-          useStore.setState({ rooms: state.rooms.map(r => r.roomNo === roomObj.roomNo ? roomObj : r) });
-        } else {
-          useStore.setState({ rooms: [...state.rooms, roomObj] });
-        }
-      }
+      applyRoomRow(newRow as Record<string, any>);
     })
     // 4. Staff changes
     .on('postgres_changes', { event: '*', schema: 'public', table: 'staff' }, (payload) => {
@@ -221,35 +200,8 @@ export function subscribeToRealtime() {
     // 6. Invoice Settings changes
     .on('postgres_changes', { event: '*', schema: 'public', table: 'invoice_settings' }, (payload) => {
       const { eventType, new: newRow } = payload;
-      const state = store();
-      if (isOwnEcho(newRow)) return;
 
-      if ((eventType === 'INSERT' || eventType === 'UPDATE') && newRow && (newRow.id === 'default-settings' || payload.new.id)) {
-        state.updateInvoiceSettings({
-          gst_enabled: newRow.gst_enabled ?? state.invoiceSettings.gst_enabled,
-          gst_number: newRow.gst_number || state.invoiceSettings.gst_number,
-          slab1_limit: Number(newRow.slab1_limit ?? state.invoiceSettings.slab1_limit),
-          slab1_gst: Number(newRow.slab1_gst ?? state.invoiceSettings.slab1_gst),
-          slab1_cgst: Number(newRow.slab1_cgst ?? state.invoiceSettings.slab1_cgst),
-          slab1_sgst: Number(newRow.slab1_sgst ?? state.invoiceSettings.slab1_sgst),
-          slab2_from: Number(newRow.slab2_from ?? state.invoiceSettings.slab2_from),
-          slab2_to: Number(newRow.slab2_to ?? state.invoiceSettings.slab2_to),
-          slab2_gst: Number(newRow.slab2_gst ?? state.invoiceSettings.slab2_gst),
-          slab2_cgst: Number(newRow.slab2_cgst ?? state.invoiceSettings.slab2_cgst),
-          slab2_sgst: Number(newRow.slab2_sgst ?? state.invoiceSettings.slab2_sgst),
-          slab3_from: Number(newRow.slab3_from ?? state.invoiceSettings.slab3_from),
-          slab3_gst: Number(newRow.slab3_gst ?? state.invoiceSettings.slab3_gst),
-          slab3_cgst: Number(newRow.slab3_cgst ?? state.invoiceSettings.slab3_cgst),
-          slab3_sgst: Number(newRow.slab3_sgst ?? state.invoiceSettings.slab3_sgst),
-          show_gstin_advance: newRow.show_gstin_advance ?? state.invoiceSettings.show_gstin_advance,
-          show_gstin_final: newRow.show_gstin_final ?? state.invoiceSettings.show_gstin_final,
-          show_breakup_advance: newRow.show_breakup_advance ?? state.invoiceSettings.show_breakup_advance,
-          show_breakup_final: newRow.show_breakup_final ?? state.invoiceSettings.show_breakup_final,
-          // Hotel details edited on a phone (Admin Controls → Invoice settings).
-          hotel_name: newRow.hotel_name ?? state.invoiceSettings.hotel_name,
-          hotel_address: newRow.hotel_address ?? state.invoiceSettings.hotel_address,
-        });
-      }
+      if (eventType === 'INSERT' || eventType === 'UPDATE') applyInvoiceSettingsRow(newRow as Record<string, any>);
     })
     // 7. Categories changes
     .on('postgres_changes', { event: '*', schema: 'public', table: 'room_categories' }, (payload) => {
@@ -306,7 +258,7 @@ export function subscribeToRealtime() {
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         console.log('[Realtime] Successfully subscribed to all Supabase synchronization channels.');
-        catchUpFromCloud();
+        void catchUpFromCloud(true);
         // Staff added before staff sync existed never reached the cloud: send
         // this computer's whole staff list once, so phones see them.
         void uploadAllStaffOnce();
@@ -340,6 +292,57 @@ const timeOf = (v: any) => {
   const t = Date.parse(v || '');
   return Number.isNaN(t) ? 0 : t;
 };
+
+/** A room edited on a phone (realtime event or background sync). */
+function applyRoomRow(row: Record<string, any> | undefined) {
+  if (!row?.room_no || isOwnEcho(row)) return;
+  const rooms = useStore.getState().rooms;
+  const roomObj: Room = {
+    roomNo: row.room_no,
+    category: row.category || 'AC',
+    bedType: row.bed_type || 'Double Bed',
+    rent: Number(row.rent || 0),
+    roomName: row.room_name || undefined,
+    roomType: row.room_type || undefined,
+    floor: row.floor || undefined,
+    description: row.description || undefined,
+    updated_at: row.updated_at || new Date().toISOString(),
+    version: row.version || 1,
+    source: row.source || 'cloud',
+  };
+  const exists = rooms.some(r => r.roomNo === roomObj.roomNo);
+  useStore.setState({ rooms: exists ? rooms.map(r => (r.roomNo === roomObj.roomNo ? roomObj : r)) : [...rooms, roomObj] });
+}
+
+/** Invoice settings edited on a phone (realtime event or background sync). */
+function applyInvoiceSettingsRow(newRow: Record<string, any> | undefined) {
+  if (!newRow?.id || isOwnEcho(newRow)) return;
+  const state = useStore.getState();
+  state.updateInvoiceSettings({
+    gst_enabled: newRow.gst_enabled ?? state.invoiceSettings.gst_enabled,
+    gst_number: newRow.gst_number || state.invoiceSettings.gst_number,
+    slab1_limit: Number(newRow.slab1_limit ?? state.invoiceSettings.slab1_limit),
+    slab1_gst: Number(newRow.slab1_gst ?? state.invoiceSettings.slab1_gst),
+    slab1_cgst: Number(newRow.slab1_cgst ?? state.invoiceSettings.slab1_cgst),
+    slab1_sgst: Number(newRow.slab1_sgst ?? state.invoiceSettings.slab1_sgst),
+    slab2_from: Number(newRow.slab2_from ?? state.invoiceSettings.slab2_from),
+    slab2_to: Number(newRow.slab2_to ?? state.invoiceSettings.slab2_to),
+    slab2_gst: Number(newRow.slab2_gst ?? state.invoiceSettings.slab2_gst),
+    slab2_cgst: Number(newRow.slab2_cgst ?? state.invoiceSettings.slab2_cgst),
+    slab2_sgst: Number(newRow.slab2_sgst ?? state.invoiceSettings.slab2_sgst),
+    slab3_from: Number(newRow.slab3_from ?? state.invoiceSettings.slab3_from),
+    slab3_gst: Number(newRow.slab3_gst ?? state.invoiceSettings.slab3_gst),
+    slab3_cgst: Number(newRow.slab3_cgst ?? state.invoiceSettings.slab3_cgst),
+    slab3_sgst: Number(newRow.slab3_sgst ?? state.invoiceSettings.slab3_sgst),
+    show_gstin_advance: newRow.show_gstin_advance ?? state.invoiceSettings.show_gstin_advance,
+    show_gstin_final: newRow.show_gstin_final ?? state.invoiceSettings.show_gstin_final,
+    show_breakup_advance: newRow.show_breakup_advance ?? state.invoiceSettings.show_breakup_advance,
+    show_breakup_final: newRow.show_breakup_final ?? state.invoiceSettings.show_breakup_final,
+    // Hotel details edited on a phone (Admin Controls → Invoice settings).
+    hotel_name: newRow.hotel_name ?? state.invoiceSettings.hotel_name,
+    hotel_address: newRow.hotel_address ?? state.invoiceSettings.hotel_address,
+  });
+}
 
 /** Only the fields the cloud row actually has; local-only data (ID proofs, invoices) is never touched. */
 function bookingFieldsFromRow(row: Record<string, any>): Partial<HistoryRecord> {
@@ -426,9 +429,16 @@ function overrideWithDesktop(existing: Booking | HistoryRecord, isHistory: boole
   toast.warning(`Phone change to ${label} was not applied: ${reason}. The desktop copy was sent back to the phone.`);
 }
 
+const seenBookings = new Map<string, string>();
+
 /** Apply a bookings row from the cloud (realtime event or catch-up). */
 export function applyBookingRow(row: Record<string, any> | undefined) {
   if (!row?.id || isOwnEcho(row)) return;
+  // The live connection and the background sync can both bring the same change.
+  // Applying it twice could undo an edit made here in between, so once is enough.
+  const sig = `${row.updated_at}|${row.version}|${row.status}`;
+  if (seenBookings.get(row.id) === sig) return;
+  seenBookings.set(row.id, sig);
   const state = useStore.getState();
   const existingBooking = state.bookings.find(b => b.id === row.id);
   const existingHistory = state.history.find(h => h.id === row.id);
@@ -467,6 +477,7 @@ export function applyBookingRow(row: Record<string, any> | undefined) {
 
   if (row.status === 'CANCELLED') {
     if (existingHistory) return; // a checked-out bill is never cancelled
+    if (existingCancelled && !existingBooking && timeOf(row.updated_at) <= timeOf(existingCancelled.updated_at)) return; // already here
     const base = existingBooking || existingCancelled || newBookingDefaults(row.id);
     const record = {
       ...base,
@@ -734,76 +745,160 @@ function onStaffChange(table: StaffTable) {
 
 const LAST_CATCH_UP_KEY = 'cloud_last_catch_up_at';
 const STAFF_CATCH_UP_KEY = 'cloud_last_staff_catch_up_at';
-const RULES_CATCH_UP_KEY = 'cloud_last_rate_rules_catch_up_at';
 /** Everything not written by this computer (phones, the cloud, the other desktop). */
 const notThisDevice = () => `device.is.null,device.neq.${getDesktopDeviceId()}`;
+const EPOCH = '1970-01-01T00:00:00Z';
 
-/**
- * Phone changes made while this computer was off or offline never arrive as
- * realtime events, so fetch them once each time the channel connects.
- */
+// ============================================================
+// BACKGROUND SYNC (22 Dec 2026): every 30 seconds, no button needed.
+// The live connection brings most changes at once; this makes sure nothing is
+// missed when that connection drops, the PC sleeps, or a phone was offline.
+// ============================================================
+const SYNC_EVERY_MS = 30_000;
+/** Staff, rates, rooms, inventory: every round when not live, else every 5 minutes. */
+const REST_EVERY_MS = 5 * 60_000;
+/** A change is stamped with the phone's own clock when it was made, not when it
+ *  was sent. So look back a little each round, and two days now and then. */
+const LOOK_BACK_MS = 2 * 60_000;
+const DEEP_LOOK_BACK_MS = 48 * 60 * 60_000;
+const DEEP_EVERY_MS = 30 * 60_000;
+
 let catchUpRunning = false;
-async function catchUpFromCloud() {
+let lastRestAt = 0;
+let lastDeepAt = 0;
+let lastDeepRestAt = 0;
+let waitedRounds = 0;
+/** Staff, rate and inventory rows already applied since the app opened. */
+const seenRows = new Map<string, string>();
+let notJoinedSince = 0;
+let syncTimer: ReturnType<typeof setInterval> | null = null;
+
+const isLive = () => (activeChannel as any)?.state === 'joined';
+const before = (iso: string, ms: number) => new Date(Math.max(0, timeOf(iso) - ms)).toISOString();
+
+/** One round of pulling changes made elsewhere. `full` looks two days back in every table. */
+async function catchUpFromCloud(full = false) {
   if (!supabase || catchUpRunning) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   // Without a staff session row-level security returns nothing, so skip.
   if (!(await hasCloudSession())) return;
+  if (catchUpRunning) return;
   catchUpRunning = true;
+  if (full) lastDeepAt = lastDeepRestAt = 0;
   try {
-    await runCatchUp();
+    // This computer's own changes go up first: an older phone copy must not
+    // replace something just edited here. Bookings are safe to read after a
+    // while anyway (the newer copy wins), so one stuck upload cannot block them.
+    const waiting = (await getQueueSize()) > 0;
+    if (waiting && ++waitedRounds < 8) {
+      setTimeout(() => void catchUpFromCloud(), 5_000);
+      return;
+    }
+    if (!waiting) waitedRounds = 0;
+    const now = Date.now();
+    const deep = now - lastDeepAt >= DEEP_EVERY_MS;
+    if (await pullBookings(deep)) {
+      if (deep) lastDeepAt = now;
+      markSynced();
+    }
+    if (waiting) return;
+    const deepRest = now - lastDeepRestAt >= DEEP_EVERY_MS;
+    if ((deepRest || !isLive() || now - lastRestAt >= REST_EVERY_MS) && (await pullRest(deepRest))) {
+      lastRestAt = now;
+      if (deepRest) lastDeepRestAt = now;
+    }
+  } catch (err) {
+    console.warn('[Sync] Background sync error:', err);
   } finally {
     catchUpRunning = false;
   }
 }
 
-async function runCatchUp() {
-  if (!supabase) return;
+async function pullBookings(deep: boolean): Promise<boolean> {
   const startedAt = new Date().toISOString();
-  const since = localStorage.getItem(LAST_CATCH_UP_KEY) || '1970-01-01T00:00:00Z';
-  // Seasons and staff came to the desktop in 1.12: their first catch-up reads
-  // everything, so phone changes made before this version are not skipped.
-  const staffSince = localStorage.getItem(STAFF_CATCH_UP_KEY) || '1970-01-01T00:00:00Z';
-  try {
-    const [statuses, bookings, modes, modeRates, rateRules] = await Promise.all([
-      supabase.from('room_statuses').select('*').or(notThisDevice()).gt('updated_at', since),
-      supabase.from('bookings').select('*').or(notThisDevice()).gt('updated_at', since).order('updated_at'),
-      supabase.from('rate_modes').select('*').or(notThisDevice()).gt('updated_at', staffSince).order('updated_at'),
-      supabase.from('room_mode_rates').select('*').or(notThisDevice()).gt('updated_at', staffSince),
-      supabase.from('rate_rules').select('*').or(notThisDevice()).gt('updated_at', localStorage.getItem(RULES_CATCH_UP_KEY) || '1970-01-01T00:00:00Z').order('updated_at'),
-    ]);
-    if (statuses.error || bookings.error) {
-      console.warn('[Realtime] Catch-up failed:', statuses.error?.message || bookings.error?.message);
+  const since = before(localStorage.getItem(LAST_CATCH_UP_KEY) || EPOCH, deep ? DEEP_LOOK_BACK_MS : LOOK_BACK_MS);
+  const [statuses, bookings] = await Promise.all([
+    supabase!.from('room_statuses').select('*').or(notThisDevice()).gt('updated_at', since),
+    supabase!.from('bookings').select('*').or(notThisDevice()).gt('updated_at', since).order('updated_at'),
+  ]);
+  if (statuses.error || bookings.error) {
+    console.warn('[Sync] Background sync failed:', statuses.error?.message || bookings.error?.message);
+    return false;
+  }
+  (statuses.data || []).forEach(applyRoomStatusRow);
+  (bookings.data || []).forEach(applyBookingRow);
+  localStorage.setItem(LAST_CATCH_UP_KEY, startedAt);
+  return true;
+}
+
+async function pullRest(deep: boolean): Promise<boolean> {
+  const startedAt = new Date().toISOString();
+  const since = before(localStorage.getItem(STAFF_CATCH_UP_KEY) || EPOCH, deep ? DEEP_LOOK_BACK_MS : LOOK_BACK_MS);
+  const read = (table: string) => supabase!.from(table).select('*').or(notThisDevice()).gt('updated_at', since).order('updated_at');
+  let ok = true;
+  const each = async (table: string, apply: (row: any) => void) => {
+    const { data, error } = await read(table);
+    // One table failing must not stop the others; it is read again next round.
+    if (error) {
+      ok = false;
+      console.warn(`[Sync] ${table}: ${error.message}`);
       return;
     }
-    (statuses.data || []).forEach(applyRoomStatusRow);
-    (bookings.data || []).forEach(applyBookingRow);
-    // Seasons are optional tables: a failure there must not block bookings.
-    if (!modes.error) (modes.data || []).forEach(applyRateModeRow);
-    if (!modeRates.error) (modeRates.data || []).forEach(applyRoomModeRateRow);
-    if (!rateRules.error) {
-      (rateRules.data || []).forEach(applyRateRuleRow);
-      localStorage.setItem(RULES_CATCH_UP_KEY, startedAt);
+    for (const row of data || []) {
+      const key = `${table}:${(row as any).id}`;
+      const sig = `${(row as any).updated_at}|${(row as any).version}`;
+      if (seenRows.get(key) === sig) continue;
+      seenRows.set(key, sig);
+      apply(row);
     }
-    const staff = await Promise.all(
-      STAFF_TABLES.map(t => supabase!.from(t).select('*').or(notThisDevice()).gt('updated_at', staffSince).order('updated_at')),
-    );
-    staff.forEach((res, i) => {
-      if (!res.error) (res.data || []).forEach(r => applyStaffRow(STAFF_TABLES[i], r));
+  };
+  await Promise.all([
+    each('rate_modes', applyRateModeRow).then(() => each('room_mode_rates', applyRoomModeRateRow)),
+    each('rate_rules', applyRateRuleRow),
+    each('rooms', applyRoomRow),
+    each('invoice_settings', applyInvoiceSettingsRow),
+    ...STAFF_TABLES.map(t => each(t, r => applyStaffRow(t, r))),
+    pullPurchaseChanges(since).then(good => { ok = ok && good; }),
+  ]);
+  // Anyone deleted for good while this computer was off goes from here too.
+  const tombs = await supabase!.from('staff_tombstones').select('employee_id');
+  if (!tombs.error) {
+    const local = new Set(useStore.getState().employees.map(e => e.id));
+    (tombs.data || []).forEach((t: { employee_id: string }) => {
+      if (local.has(t.employee_id)) useStore.getState().purgeEmployeeLocal(t.employee_id);
     });
-    // Anyone deleted for good while this computer was off goes from here too.
-    const tombs = await supabase.from('staff_tombstones').select('employee_id');
-    if (!tombs.error) {
-      const local = new Set(useStore.getState().employees.map(e => e.id));
-      (tombs.data || []).forEach((t: { employee_id: string }) => {
-        if (local.has(t.employee_id)) useStore.getState().purgeEmployeeLocal(t.employee_id);
-      });
-    }
-    if (!modes.error && !modeRates.error && staff.every(r => !r.error)) localStorage.setItem(STAFF_CATCH_UP_KEY, startedAt);
-    localStorage.setItem(LAST_CATCH_UP_KEY, startedAt);
-    const n = (statuses.data?.length || 0) + (bookings.data?.length || 0);
-    if (n) console.log(`[Realtime] Catch-up applied ${n} phone change(s).`);
-  } catch (err) {
-    console.warn('[Realtime] Catch-up error:', err);
   }
+  if (ok) localStorage.setItem(STAFF_CATCH_UP_KEY, startedAt);
+  return ok;
+}
+
+/** Send what is waiting, bring in what changed, and revive a dead live connection. */
+export function syncRound(): void {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  sendWaitingChanges();
+  void catchUpFromCloud();
+  if (isLive()) {
+    notJoinedSince = 0;
+  } else if (!notJoinedSince) {
+    notJoinedSince = Date.now();
+  } else if (Date.now() - notJoinedSince > 60_000) {
+    // Down for over a minute (sleep, router restart): start it again.
+    notJoinedSince = 0;
+    subscribeToRealtime();
+  }
+}
+
+export function startBackgroundSync(): void {
+  if (syncTimer) return;
+  syncTimer = setInterval(syncRound, SYNC_EVERY_MS);
+  window.addEventListener('focus', syncRound);
+  syncRound();
+}
+
+export function stopBackgroundSync(): void {
+  if (syncTimer) clearInterval(syncTimer);
+  syncTimer = null;
+  window.removeEventListener('focus', syncRound);
 }
 
 /**

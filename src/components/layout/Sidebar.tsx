@@ -11,7 +11,7 @@ import {
   IndianRupee,
   LogOut,
   Globe,
-  ShoppingCart
+  Package
 } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 import { SectionType } from '@/types';
@@ -32,7 +32,7 @@ const navItems: { id: SectionType; label: string; icon: typeof LayoutDashboard; 
 const adminItems: { id: SectionType; label: string; icon: typeof Settings; color: string }[] = [
   { id: 'admin', label: 'Admin Controls', icon: Settings, color: 'text-orange-300' },
   { id: 'staff', label: 'Staff & Salary', icon: Users, color: 'text-green-300' },
-  { id: 'purchase', label: 'Purchase', icon: ShoppingCart, color: 'text-sky-300' },
+  { id: 'purchase', label: 'Inventory', icon: Package, color: 'text-sky-300' },
 ];
 
 import { useShallow } from 'zustand/react/shallow';

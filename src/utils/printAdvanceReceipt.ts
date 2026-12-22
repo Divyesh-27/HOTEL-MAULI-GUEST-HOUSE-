@@ -1,6 +1,8 @@
 import { isConvertedToNonAc, roomsWithDetails } from '@/utils/roomLabel';
 import mauliLogo from '@/assets/mauli-logo.png';
-import { AdvancePayment } from '@/types';
+import { AdvancePayment, ExtraCharge } from '@/types';
+import { daysLabel } from '@/utils/people';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '@/utils/dateUtils';
 import { getHotelGSTIN } from '@/utils/gstUtils';
 import { useStore } from '@/store/useStore';
 
@@ -19,6 +21,10 @@ interface PrintAdvanceProps {
   discount?: number;
   /** Show the discount as its own line; off = the total reads as the discounted one. */
   showDiscountOnInvoice?: boolean;
+  /** How many days the guest is staying (22 Dec 2026). */
+  days: number;
+  /** Extra charges on the booking: listed and added to the balance (22 Dec 2026). */
+  extras?: ExtraCharge[];
 }
 
 export const printAdvanceReceipt = ({
@@ -33,16 +39,9 @@ export const printAdvanceReceipt = ({
   discountReason,
   discount: rawDiscount = 0,
   showDiscountOnInvoice = true,
+  days,
+  extras = [],
 }: PrintAdvanceProps) => {
-  let settings;
-  try {
-    settings = useStore.getState().invoiceSettings;
-  } catch {
-    settings = undefined;
-  }
-
-  const gstEnabled = settings ? settings.gst_enabled : true;
-  const showGstinAdvance = settings ? settings.show_gstin_advance : true;
   // The GST number always prints on the advance receipt (18 Dec 2026).
   const gstinHTML = `<p style="font-size: 11pt; margin: 3px 0 0 0; font-weight: bold;">GSTIN: ${getHotelGSTIN()}</p>`;
   
@@ -51,7 +50,10 @@ export const printAdvanceReceipt = ({
   const showDiscount = discount > 0 && showDiscountOnInvoice;
   const shownRoomTotal = showDiscount ? roomTotal : Math.max(0, roomTotal - discount);
   const discountLabel = /ac to non ac/i.test(discountReason || '') ? 'AC to Non-AC discount' : 'Discount';
-  const remaining = Math.max(0, roomTotal - discount) - totalAdvancePaid;
+  const charges = extras.filter((e) => Number(e.amt) > 0);
+  const extrasTotal = charges.reduce((sum, e) => sum + Number(e.amt), 0);
+  const estimatedTotal = Math.max(0, roomTotal - discount) + extrasTotal;
+  const remaining = estimatedTotal - totalAdvancePaid;
 
   const content = `
     <div style="padding: 40px; border: 1px solid white; font-family: Arial, sans-serif;">
@@ -73,11 +75,12 @@ export const printAdvanceReceipt = ({
           <div><strong>Mobile:</strong> ${mobile}</div>
           <div><strong>Room No(s):</strong> ${roomsWithDetails(roomNos, useStore.getState().rooms || [], { asNonAc: isConvertedToNonAc({ discountReason }) })}</div>
           <div><strong>No. of Persons:</strong> ${persons}</div>
+          <div><strong>No. of Days:</strong> ${daysLabel(days)}</div>
         </div>
         <div style="width: 40%; text-align: right;">
           <div><strong>Receipt No:</strong> ${advancePayment.receiptId}</div>
-          <div><strong>Date:</strong> ${new Date().toLocaleDateString()}</div>
-          <div><strong>Check-In:</strong> ${new Date(checkIn).toLocaleString()}</div>
+          <div><strong>Date:</strong> ${formatDateDDMMYYYY(new Date())}</div>
+          <div><strong>Check-In:</strong> ${formatDateTimeDDMMYYYY(new Date(checkIn))}</div>
         </div>
       </div>
 
@@ -100,12 +103,20 @@ export const printAdvanceReceipt = ({
 
       <div style="width: 50%; margin-left: auto; font-size: 11pt; line-height: 1.8;">
         <div style="display: flex; justify-content: space-between;">
-          <span>Estimated Room Total:</span>
+          <span>Room Total (${daysLabel(days)}):</span>
           <span>₹ ${shownRoomTotal.toFixed(2)}</span>
         </div>
         ${showDiscount ? `<div style="display: flex; justify-content: space-between; color: #d9534f;">
           <span>${discountLabel}:</span>
           <span>(-) ₹ ${discount.toFixed(2)}</span>
+        </div>` : ''}
+        ${charges.map((e) => `<div style="display: flex; justify-content: space-between; gap: 12px;">
+          <span>${e.desc || 'Extra charge'}:</span>
+          <span style="white-space: nowrap;">(+) ₹ ${Number(e.amt).toFixed(2)}</span>
+        </div>`).join('')}
+        ${charges.length || showDiscount ? `<div style="border-top: 1px solid #999; display: flex; justify-content: space-between; font-weight: bold;">
+          <span>Estimated Total:</span>
+          <span>₹ ${estimatedTotal.toFixed(2)}</span>
         </div>` : ''}
         <div style="display: flex; justify-content: space-between; font-weight: bold;">
           <span>Total Advance Paid:</span>
@@ -127,7 +138,7 @@ export const printAdvanceReceipt = ({
       </div>
 
       <div style="text-align: center; margin-top: 30px; font-size: 9pt; color: #555;">
-        * This is an advance receipt. Final bill will include any extra charges or discounts.
+        * This is an advance receipt. GST and any extra charges added later will be on the final bill.
       </div>
     </div>
   `;
