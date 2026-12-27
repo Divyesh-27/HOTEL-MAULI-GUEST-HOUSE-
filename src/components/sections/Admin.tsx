@@ -15,6 +15,7 @@ import { AdminRateModesTab } from './AdminRateModesTab';
 import { AdminRateRules } from './AdminRateRules';
 import { PaymentQrAdmin } from '@/components/admin/PaymentQrAdmin';
 import { CheckoutTimeAdmin } from '@/components/admin/CheckoutTimeAdmin';
+import { RoomCardViewAdmin } from '@/components/admin/RoomCardViewAdmin';
 import CloudSyncCard from '@/components/admin/CloudSyncCard';
 import AppearanceCard from '@/components/admin/AppearanceCard';
 import ResetCodeCard from '@/components/admin/ResetCodeCard';
@@ -1130,6 +1131,7 @@ const Admin = () => {
           <AdminRateModesTab />
           <AdminRateRules />
           <CheckoutTimeAdmin />
+          <RoomCardViewAdmin />
           <PaymentQrAdmin />
         </div>
       )}

@@ -7,7 +7,7 @@ import OnlineBookings from '@/components/sections/OnlineBookings';
 import Registration from '@/components/sections/Registration';
 import Billing from '@/components/sections/Billing';
 import Calendar from '@/components/sections/Calendar';
-import RoomCards from '@/components/sections/RoomCards';
+import RoomCardsSection from '@/components/sections/RoomCardsSection';
 import History from '@/components/sections/History';
 import Revenue from '@/components/sections/Revenue';
 import Admin from '@/components/sections/Admin';
@@ -67,7 +67,7 @@ const Index = () => {
       case 'calendar':
         return <Calendar />;
       case 'room-cards':
-        return <RoomCards />;
+        return <RoomCardsSection />;
       case 'history':
         return <History />;
       case 'revenue':

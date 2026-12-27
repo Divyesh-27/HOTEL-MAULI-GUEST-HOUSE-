@@ -7,17 +7,20 @@ import { generateUUID } from '@/lib/uuid';
 import { isIdPhotoKeeper } from '@/lib/guestIdPhotos';
 import { downloadPhoto, keepPhoto, readPhoto, removeCloudPhotos, removePhoto, thumbOf } from '@/lib/purchasePhotos';
 import { hasVendor, purchaseFromRow, vendorFromRow, type InventoryPurchase, type InventoryVendor } from '@/utils/purchaseUtils';
+import { addDays, todayStr } from '@/utils/roomDayStatus';
+import { MARK_KEEP_DAYS, markFromRow, type RoomMark } from '@/utils/roomMarks';
 
 /**
  * Inventory on the PC (22 Dec 2026): purchase bills and vendors, the same as
  * Mauli Bhoj. Saved on this PC first, so it works without internet; changes
  * wait here (`dirty`) and are sent by the 30-second background sync. The
  * newest change wins when a bill was edited in two places.
+ * Room Marker marks (27 Dec 2026) are kept and synced the same way.
  */
 
-type Table = 'inventory_purchases' | 'inventory_vendors';
+type Table = 'inventory_purchases' | 'inventory_vendors' | 'room_marks';
 type Local<T> = T & { dirty?: boolean };
-const KEY = { inventory_purchases: 'purchases', inventory_vendors: 'vendors' } as const;
+const KEY = { inventory_purchases: 'purchases', inventory_vendors: 'vendors', room_marks: 'marks' } as const;
 const TABLES = Object.keys(KEY) as Table[];
 
 const storage: StateStorage = {
@@ -42,15 +45,16 @@ const storage: StateStorage = {
 interface InventoryState {
   purchases: Local<InventoryPurchase>[];
   vendors: Local<InventoryVendor>[];
+  marks: Local<RoomMark>[];
   /** Goes up when photos arrive from a phone, so the pictures load again. */
   photosVer: number;
 }
 
 export const useInventory = create<InventoryState>()(
-  persist((): InventoryState => ({ purchases: [], vendors: [], photosVer: 0 }), {
+  persist((): InventoryState => ({ purchases: [], vendors: [], marks: [], photosVer: 0 }), {
     name: 'inventory-store',
     storage: createJSONStorage(() => storage),
-    partialize: (s) => ({ purchases: s.purchases, vendors: s.vendors }) as InventoryState,
+    partialize: (s) => ({ purchases: s.purchases, vendors: s.vendors, marks: s.marks }) as InventoryState,
   }),
 );
 
@@ -61,7 +65,7 @@ const loaded = () =>
     else useInventory.persist.onFinishHydration(() => resolve());
   });
 
-const rowsOf = (table: Table) => useInventory.getState()[KEY[table]] as Local<InventoryPurchase & InventoryVendor>[];
+const rowsOf = (table: Table) => useInventory.getState()[KEY[table]] as Local<InventoryPurchase & InventoryVendor & RoomMark>[];
 const time = (iso?: string | null) => Date.parse(iso || '') || 0;
 
 function store(table: Table, row: any) {
@@ -72,7 +76,7 @@ function store(table: Table, row: any) {
 
 /** A row from the cloud. A change waiting on this PC is kept until it is sent. */
 function applyRow(table: Table, raw: any) {
-  const row = table === 'inventory_purchases' ? purchaseFromRow(raw) : vendorFromRow(raw);
+  const row = table === 'inventory_purchases' ? purchaseFromRow(raw) : table === 'room_marks' ? markFromRow(raw) : vendorFromRow(raw);
   const prev = rowsOf(table).find((r) => r.id === row.id);
   if (prev && (prev.dirty || time(prev.updated_at) > time(row.updated_at))) return;
   if (prev && prev.updated_at === row.updated_at && prev.version === row.version) return;
@@ -103,6 +107,9 @@ export async function deletePurchase(p: InventoryPurchase): Promise<void> {
   await put('inventory_purchases', { ...p, deleted_at: new Date().toISOString() });
   for (const name of p.bill_photos) await removePhoto(name);
 }
+
+export const saveRoomMark = (m: Omit<RoomMark, 'id'> & { id?: string }) => put('room_marks', { ...m, id: m.id ?? generateUUID() });
+export const clearRoomMark = (m: RoomMark) => put('room_marks', { ...m, deleted_at: new Date().toISOString() });
 
 const canSync = async () => !!supabase && (typeof navigator === 'undefined' || navigator.onLine) && (await hasCloudSession());
 
@@ -199,6 +206,7 @@ async function readAll(table: Table, since?: string): Promise<any[]> {
   for (let from = 0; ; from += PAGE) {
     let q = supabase!.from(table).select('*').order('id').range(from, from + PAGE - 1);
     if (since) q = q.gt('updated_at', since);
+    if (table === 'room_marks') q = q.gte('start_date', addDays(todayStr(), -MARK_KEEP_DAYS));
     const { data, error } = await q;
     if (error) throw new Error(error.message);
     out.push(...(data ?? []));

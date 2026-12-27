@@ -4,7 +4,9 @@ import { useStore } from '@/store/useStore';
 import { Booking } from '@/types';
 import BillingModal from './BillingModal';
 import GuestDetailsModal from '@/components/modals/GuestDetailsModal';
-import { Search, Eye, Receipt, FileText } from 'lucide-react';
+import { CalendarDays, Search, Eye, Receipt, FileText, X } from 'lucide-react';
+import { daysFromQuery, stayCoversDay } from '@/utils/bookingDateSearch';
+import { formatDayLabel, todayStr } from '@/utils/roomDayStatus';
 import { saveInvoicePDFSilent } from '@/utils/pdfUtils';
 
 import { useShallow } from 'zustand/react/shallow';
@@ -19,13 +21,17 @@ const Billing = () => {
   const [viewDetails, setViewDetails] = useState<Booking | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [showFuture, setShowFuture] = useState(false);
+  const [onDate, setOnDate] = useState(''); // Future only: bookings on this day
 
   const targetGuests = showFuture 
     ? bookings.filter(b => b.isReservation)
     : bookings.filter(b => !b.isReservation);
 
-  // Search Logic
+  // Search Logic. A typed date ("29-12-2026", "29 dec") finds the stays on that day.
+  const typedDays = daysFromQuery(searchTerm, todayStr());
   const filteredGuests = targetGuests.filter(booking => {
+    if (showFuture && onDate && !stayCoversDay(booking, onDate)) return false;
+    if (typedDays.some(day => stayCoversDay(booking, day))) return true;
     const term = searchTerm.toLowerCase();
     return (
       booking.guestName.toLowerCase().includes(term) ||
@@ -57,14 +63,32 @@ const Billing = () => {
           <Search className="text-muted-foreground w-5 h-5" />
         <input
           type="text"
-          placeholder="Search by Guest Name, Mobile, or Room No..."
+          placeholder="Search by Guest Name, Mobile, Room No. or Date (29-12-2026)..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           className="flex-1 bg-transparent border-none focus:outline-none text-foreground placeholder:text-muted-foreground"
         />
         </div>
         
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {showFuture && (
+            <div className="flex items-center gap-1.5">
+              <label className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
+                <CalendarDays className="w-4 h-4" /> Date
+                <input
+                  type="date"
+                  value={onDate}
+                  onChange={(e) => setOnDate(e.target.value)}
+                  className="h-10 px-2 border border-border rounded text-sm bg-background text-foreground"
+                />
+              </label>
+              {onDate && (
+                <button type="button" onClick={() => setOnDate('')} aria-label="Clear date" title="Show all dates" className="p-2 rounded hover:bg-secondary">
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          )}
           <span className={`text-sm font-bold ${!showFuture ? 'text-primary' : 'text-muted-foreground'}`}>Active</span>
           <button 
             onClick={() => setShowFuture(!showFuture)}
@@ -80,6 +104,11 @@ const Billing = () => {
       <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
         <div className="p-6 border-b border-border bg-secondary/50">
           <h3 className="font-bold text-lg text-foreground">Guest List & Billing</h3>
+          {showFuture && onDate && (
+            <p className="text-sm text-muted-foreground mt-1">
+              Bookings on {formatDayLabel(onDate)}: <b className="text-foreground">{filteredGuests.length}</b>
+            </p>
+          )}
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left">
@@ -97,7 +126,7 @@ const Billing = () => {
               {filteredGuests.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-6 py-8 text-center text-muted-foreground">
-                    {searchTerm ? 'No guests found.' : showFuture ? 'No future reservations.' : 'No checked-in guests currently.'}
+                    {showFuture && onDate ? `No bookings on ${formatDayLabel(onDate)}.` : searchTerm ? 'No guests found.' : showFuture ? 'No future reservations.' : 'No checked-in guests currently.'}
                   </td>
                 </tr>
               ) : (
